@@ -1,0 +1,38 @@
+app = "budgeting-eduardo-piloto"
+primary_region = "iad"
+kill_signal = "SIGTERM"
+kill_timeout = 45
+swap_size_mb = 0
+
+[build]
+  build-target = "fly"
+
+[deploy]
+  strategy = "immediate"
+
+[env]
+  PORT = "8080"
+
+[http_service]
+  internal_port = 8080
+  force_https = true
+  auto_stop_machines = "off"
+  auto_start_machines = true
+  min_machines_running = 1
+
+  [[http_service.checks]]
+    grace_period = "120s"
+    interval = "30s"
+    method = "GET"
+    path = "/"
+    timeout = "5s"
+
+[[mounts]]
+  source = "budgeting_data"
+  destination = "/data"
+  initial_size = "2GB"
+  snapshot_retention = 3
+
+[[vm]]
+  size = "shared-cpu-1x"
+  memory = "512mb"

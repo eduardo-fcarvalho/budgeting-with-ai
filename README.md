@@ -75,13 +75,16 @@ Consulte a [comparação de preços e o protocolo](docs/pesquisa-piloto.md).
 
 ## Deploy e recuperação
 
+O [roteiro do Fly.io Free](docs/deploy-fly.md) reúne a configuração de uma máquina de 512 MB,
+o orçamento estimado, os segredos necessários e o caminho de recuperação do backup diário.
+
 A imagem Docker serve PWA e API na mesma origem, usa a porta de `PORT` (8080 por padrão)
 e inicia como usuário sem privilégios. Na plataforma escolhida, publique o Dockerfile com
 HTTPS do endereço fornecido, defina a conexão privada do PostgreSQL e mantenha
 `COOKIE_SECURE=true`. O nome de usuário usa `POSTGRES_USER` (padrão budgeting).
 Para um PostgreSQL gerenciado, use a URL JDBC e o modo TLS exigido pelo provedor.
 O Compose local expõe apenas a aplicação no loopback. Para uma VPS, encaminhe o HTTPS
-para essa porta. A publicação e o teste nos dois celulares aguardam a escolha do host.
+para essa porta. A validação nos dois celulares será feita na prévia HTTPS do piloto.
 Consulte as [cotas e a configuração de proxy](docs/versoes/piloto.md#limites-de-login-e-sessão)
 antes de publicar.
 
