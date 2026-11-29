@@ -6,6 +6,11 @@ import { extname } from "node:path";
 const profiles = new Map();
 const readFailures = new Map();
 const loginPassword = "somente-teste";
+const authRateLimitHeaders = {
+  "Cache-Control": "no-store",
+  "Retry-After": "60",
+  "X-Budgeting-Error": "auth-rate-limited",
+};
 let account = null;
 let server;
 let url;
@@ -20,6 +25,7 @@ test.beforeAll(async () => {
       res.writeHead(status, {
         "Content-Type": "text/plain",
         "Cache-Control": "no-store",
+        ...(status === 429 ? authRateLimitHeaders : {}),
       });
       return res.end("Falha simulada do servidor.");
     }
@@ -166,19 +172,34 @@ async function synchronizedDiary(page) {
   return { saved, email, expense };
 }
 
-for (const endpoint of ["session", "expenses", "categories"]) {
-  test(`erro 503 em ${endpoint} preserva consulta do histórico e permite atualizar`, async ({ page }) => {
+test("limite de login informa o excesso e permite tentar entrar novamente", async ({ page }) => {
+  await page.goto(url);
+  const endpoint = url + "/api/login";
+  await page.route(endpoint, (route) => route.fulfill({ status: 429, headers: authRateLimitHeaders }));
+  await login(page, "limite-login@example.test");
+  const notice = page.getByText("Muitas solicitações. Aguarde e tente novamente.");
+  await expect(notice).toBeVisible();
+  await page.unroute(endpoint);
+  await page.getByRole("button", { name: "Acessar meu diário" }).click();
+  await expect(page.getByRole("heading", { name: "Meus gastos" })).toBeVisible();
+  await expect(notice).toHaveCount(0);
+});
+
+for (const [endpoint, status] of [["session", 503], ["expenses", 503], ["categories", 503], ["session", 429]]) {
+  test(`erro ${status} em ${endpoint} preserva consulta do histórico e permite atualizar`, async ({ page }) => {
     const { saved, email, expense } = await synchronizedDiary(page);
     const lastSync = page.getByText(/^Última sincronização/);
     const previouslySyncedAt = await lastSync.textContent();
     const add = page.getByRole("button", { name: "Novo gasto" });
-    const notice = page.getByText("Serviço temporariamente indisponível. O histórico está disponível apenas para consulta.");
+    const notice = page.getByText(status === 429
+      ? "Muitas solicitações. O histórico está disponível apenas para consulta. Aguarde e tente atualizar."
+      : "Serviço temporariamente indisponível. O histórico está disponível apenas para consulta.");
     const path = `/api/${endpoint}`;
-    readFailures.set(path, 503);
+    readFailures.set(path, status);
     profiles.get(email).set(expense.id, { ...expense, description: "Gasto atualizado no servidor" });
     await page.clock.setFixedTime(new Date(2026, 2, 15, 13));
 
-    const denied = page.waitForResponse((response) => response.url() === url + path && response.status() === 503);
+    const denied = page.waitForResponse((response) => response.url() === url + path && response.status() === status);
     await page.reload();
     await denied;
     await expect(saved).toBeVisible();
@@ -224,24 +245,28 @@ test("reabrir no erro 502 usa a página sincronizada quando ela está em cache",
   await expect(saved).toBeVisible();
 });
 
-test("logout pendente durante erro 503 oculta o histórico até encerrar a sessão", async ({ page }) => {
-  const { saved, email } = await synchronizedDiary(page);
-  await page.getByRole("button", { name: "Ajustes" }).click();
-  readFailures.set("/api/session", 503);
-  await page.getByRole("button", { name: "Sair" }).click();
-  await expect(page.getByRole("heading", { name: "Entrar" })).toBeVisible();
-  await page.reload();
-  const reconnect = page.getByRole("button", { name: "Verificar conexão" });
-  await expect(reconnect).toBeVisible();
-  await expect(saved).toHaveCount(0);
-  expect(account === email).toBe(true);
+for (const status of [503, 429]) {
+  test(`logout pendente durante erro ${status} oculta o histórico até encerrar a sessão`, async ({ page }) => {
+    const { saved, email } = await synchronizedDiary(page);
+    await page.getByRole("button", { name: "Ajustes" }).click();
+    readFailures.set("/api/session", status);
+    await page.getByRole("button", { name: "Sair" }).click();
+    await expect(page.getByRole("heading", { name: "Entrar" })).toBeVisible();
+    await page.reload();
+    const reconnect = page.getByRole("button", { name: "Verificar conexão" });
+    await expect(reconnect).toBeVisible();
+    if (status === 429)
+      await expect(page.getByText("Muitas solicitações. Aguarde e tente novamente.")).toBeVisible();
+    await expect(saved).toHaveCount(0);
+    expect(account === email).toBe(true);
 
-  readFailures.delete("/api/session");
-  await reconnect.click();
-  await expect.poll(() => account === null).toBe(true);
-  await expect.poll(() => cachedHistoryCounts(page)).toEqual({ snapshots: 0, expenses: 0 });
-  await expect(saved).toHaveCount(0);
-});
+    readFailures.delete("/api/session");
+    await reconnect.click();
+    await expect.poll(() => account === null).toBe(true);
+    await expect.poll(() => cachedHistoryCounts(page)).toEqual({ snapshots: 0, expenses: 0 });
+    await expect(saved).toHaveCount(0);
+  });
+}
 
 test("primeira leitura indisponível após troca de conta não reapresenta a cópia anterior", async ({ page }) => {
   const { saved, expense } = await synchronizedDiary(page);
@@ -312,6 +337,18 @@ for (const status of [401, 409]) {
     expect(await cachedHistoryCounts(reopened)).toEqual({ snapshots: 0, expenses: 0 });
   });
 }
+
+test("rejeição de acesso oculta a cópia quando a revalidação retorna 429", async ({ page }) => {
+  const { saved, expense } = await synchronizedDiary(page);
+  readFailures.set("/api/session", 429);
+  await page.route(`${url}/api/expenses/${expense.id}`, (route) => route.fulfill({ status: 403 }));
+  await page.getByRole("button", { name: "Excluir", exact: true }).click();
+  await page.getByRole("button", { name: "Sim, excluir" }).click();
+  await expect(page.getByText("Muitas solicitações. Aguarde e tente novamente.")).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Entrar" })).toBeVisible();
+  await expect(saved).toHaveCount(0);
+  expect(await cachedHistoryCounts(page)).toEqual({ snapshots: 0, expenses: 0 });
+});
 
 test("conflito de repetição mantém campos e cópia sem revalidar a sessão", async ({ page }) => {
   const { email } = await synchronizedDiary(page);

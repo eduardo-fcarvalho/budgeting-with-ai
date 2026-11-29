@@ -2,6 +2,16 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { cents, periodRows, movePeriod, totals, localDate } from "../src/domain.ts";
 import { encodeWav } from "../src/wav.ts";
+import { HttpError } from "../src/api.ts";
+
+test("aviso de excesso de solicitações preserva a mensagem do limite de voz", () => {
+  const auth = new HttpError(429, "auth-rate-limited");
+  assert.equal(auth.authRateLimited, true);
+  assert.equal(auth.message, "Muitas solicitações. Aguarde e tente novamente.");
+  const voice = new HttpError(429, null);
+  assert.equal(voice.authRateLimited, false);
+  assert.equal(voice.message, "O limite de voz foi atingido. Você pode digitar o gasto.");
+});
 
 test("valores em centavos sem arredondar centavos extras", () => {
   assert.equal(cents("42,90"), 4290);

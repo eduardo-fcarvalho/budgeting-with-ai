@@ -4,6 +4,7 @@ Diário pessoal de gastos em reais, com conferência de lançamentos ditados e c
 
 O piloto está em avaliação local. Eduardo aprovou o visual do redesenho do Diário de gastos.
 A consulta do histórico durante falhas temporárias foi validada em navegador.
+O piloto limita as consultas de sessão e as tentativas de login.
 A validação nos dois celulares e a decisão de publicação seguem pendentes.
 Consulte o [registro do piloto](docs/versoes/piloto.md) e o [briefing](docs/briefing.md).
 
@@ -80,6 +81,8 @@ HTTPS do endereço fornecido, defina a conexão privada do PostgreSQL e mantenha
 Para um PostgreSQL gerenciado, use a URL JDBC e o modo TLS exigido pelo provedor.
 O Compose local expõe apenas a aplicação no loopback. Para uma VPS, encaminhe o HTTPS
 para essa porta. A publicação e o teste nos dois celulares aguardam a escolha do host.
+Consulte as [cotas e a configuração de proxy](docs/versoes/piloto.md#limites-de-login-e-sessão)
+antes de publicar.
 
 Para backup, use os utilitários cliente da versão do PostgreSQL do servidor. Exporte
 `PGHOST`, `PGUSER`, `PGDATABASE` e configure a autenticação do cliente.

@@ -4,6 +4,9 @@ import java.net.*;
 import java.net.http.*;
 import java.time.*;
 import java.util.*;
+import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicLong;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -12,17 +15,35 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.session.jdbc.JdbcIndexedSessionRepository;
+import org.springframework.test.context.bean.override.convention.TestBean;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.transaction.support.TransactionTemplate;
 import tools.jackson.databind.ObjectMapper;
 import static org.assertj.core.api.Assertions.*;
+import static org.mockito.Mockito.*;
 
 @SpringBootTest(webEnvironment=SpringBootTest.WebEnvironment.RANDOM_PORT, properties="server.servlet.session.cookie.secure=false")
 class DiaryTest {
+    private static final AtomicLong TIME = new AtomicLong();
+    private static final Duration LOGIN_WINDOW = Duration.ofMinutes(5);
+    private static final Duration SESSION_WINDOW = Duration.ofMinutes(10);
+
     @LocalServerPort int port;
-    @Autowired JdbcClient db;
-    @Autowired PasswordEncoder encoder;
+    @MockitoSpyBean JdbcClient db;
+    @MockitoSpyBean PasswordEncoder encoder;
+    @MockitoSpyBean JdbcIndexedSessionRepository sessionRepository;
+    @TestBean AuthRateLimit authRateLimit;
     @Autowired ObjectMapper json;
     @Autowired TransactionTemplate transactions;
+
+    static AuthRateLimit authRateLimit() {
+        return new AuthRateLimit("", TIME::get);
+    }
+
+    @BeforeEach void startWithFreshQuotas() {
+        TIME.addAndGet(SESSION_WINDOW.toNanos());
+    }
 
     static final class Browser {
         final HttpClient http = HttpClient.newBuilder().cookieHandler(new CookieManager(null,CookiePolicy.ACCEPT_ALL)).build();
@@ -107,6 +128,73 @@ class DiaryTest {
         assertThat(a.read(url)).isEqualTo("[]");
         assertThat(a.request("POST","/api/logout","application/json","",null).statusCode()).isEqualTo(204);
         assertThat(a.request("GET",url,"application/json","",null).statusCode()).isEqualTo(401);
+    }
+
+    @Test void accountsFromTheSameIpCanReadTheirOwnHistoriesConcurrently() throws Exception {
+        try (var workers = Executors.newVirtualThreadPerTaskExecutor()) {
+            var first = workers.submit(() -> createAndReadExpense("Primeiro gasto fictício"));
+            var second = workers.submit(() -> createAndReadExpense("Segundo gasto fictício"));
+            assertThat(first.get()).contains("Primeiro gasto fictício").doesNotContain("Segundo gasto fictício");
+            assertThat(second.get()).contains("Segundo gasto fictício").doesNotContain("Primeiro gasto fictício");
+        }
+    }
+
+    private String createAndReadExpense(String description) throws Exception {
+        var browser = login(UUID.randomUUID());
+        String body = json.writeValueAsString(new Expenses.Expense(
+                UUID.randomUUID(), description, 100L, LocalDate.now(), "Mercado"));
+        assertThat(browser.request("POST", "/api/expenses", "application/json", body, null).statusCode())
+                .isEqualTo(201);
+        return browser.read("/api/expenses");
+    }
+
+    @Test void rateLimitedRequestsStopBeforeSessionsAndAuthentication() throws Exception {
+        String email = seedAccount(db, encoder, UUID.randomUUID());
+        var browser = new Browser(port, json);
+        assertThat(browser.authenticate(email, "senha-incorreta")).isEqualTo(401);
+        var anonymous = new Browser(port, json);
+        for (int i = 0; i < 5; i++) {
+            assertThat(anonymous.request("POST", "/api/login", "application/x-www-form-urlencoded", "", null)
+                    .statusCode()).isEqualTo(403);
+        }
+
+        assertThat(anonymous.request("HEAD", "/api/session", "application/json", "", null).statusCode())
+                .isEqualTo(200);
+        for (int i = 0; i < 28; i++) {
+            anonymous.read("/api/session");
+        }
+        int sessions = sessionCount();
+        clearInvocations(db, encoder, sessionRepository);
+
+        assertRateLimited(browser.request("POST", "/api/login", "application/x-www-form-urlencoded",
+                "username=" + email + "&password=test-password", null), "300");
+        assertRateLimited(browser.request("HEAD", "/api/session", "application/json", "", null), "600");
+        var fresh = new Browser(port, json);
+        assertRateLimited(fresh.request("GET", "/api/%73ession", "application/json", "", null), "600");
+        verifyNoInteractions(db, encoder);
+        verify(sessionRepository, never()).findById(anyString());
+        verify(sessionRepository, never()).createSession();
+        assertThat(sessionCount()).isEqualTo(sessions);
+
+        TIME.addAndGet(LOGIN_WINDOW.toNanos());
+        assertThat(browser.request("POST", "/api/login", "application/x-www-form-urlencoded",
+                "username=" + email + "&password=test-password", null).statusCode()).isEqualTo(204);
+        assertRateLimited(fresh.request("GET", "/api/session", "application/json", "", null), "300");
+        TIME.addAndGet(LOGIN_WINDOW.toNanos());
+        fresh.read("/api/session");
+        assertThat(sessionCount()).isEqualTo(sessions + 1);
+    }
+
+    private int sessionCount() {
+        return db.sql("select count(*) from spring_session").query(Integer.class).single();
+    }
+
+    private static void assertRateLimited(HttpResponse<String> response, String retryAfter) {
+        assertThat(response.statusCode()).isEqualTo(429);
+        assertThat(response.headers().firstValue("Retry-After")).contains(retryAfter);
+        assertThat(response.headers().firstValue("Cache-Control")).contains("no-store");
+        assertThat(response.headers().firstValue("X-Budgeting-Error")).contains("auth-rate-limited");
+        assertThat(response.headers().allValues("Set-Cookie")).isEmpty();
     }
 
     @Test void passwordResetRevokesEverySessionOfThatAccount() throws Exception {

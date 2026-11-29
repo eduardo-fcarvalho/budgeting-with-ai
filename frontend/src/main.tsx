@@ -67,7 +67,10 @@ function Login({ diary }: { diary: Diary }) {
           <p role="status">{error || diary.notice}</p>
         )}
         {!diary.online && !diary.busy && (
-          <button className="text" onClick={() => void diary.refresh()}>
+          <button className="text" onClick={() => {
+            setError("");
+            void diary.refresh();
+          }}>
             Verificar conexão
           </button>
         )}

@@ -1,6 +1,6 @@
 package com.eduardo.budgeting;
 
-import jakarta.servlet.http.HttpServletResponse;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnWebApplication;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -32,8 +32,12 @@ class Security {
     @ConditionalOnWebApplication
     @EnableJdbcHttpSession(maxInactiveIntervalInSeconds = 1209600)
     static class Web {
+        @Bean AuthRateLimit authRateLimit(@Value("${budget.auth.trusted-proxies}") String trustedProxies) {
+            return new AuthRateLimit(trustedProxies, System::nanoTime);
+        }
+
         @Bean org.springframework.session.web.http.CookieSerializer sessionCookie(
-                @org.springframework.beans.factory.annotation.Value("${server.servlet.session.cookie.secure}") boolean secure) {
+                @Value("${server.servlet.session.cookie.secure}") boolean secure) {
             var cookie = new org.springframework.session.web.http.DefaultCookieSerializer();
             cookie.setUseSecureCookie(secure);
             cookie.setSameSite("Strict");

@@ -77,6 +77,12 @@ export function useDiary() {
     assertCurrent(active);
     adopt(active?.pending ? null : active);
     setData(stored ?? null);
+    if (error instanceof HttpError && error.authRateLimited) {
+      setNotice(stored
+        ? "Muitas solicitações. O histórico está disponível apenas para consulta. Aguarde e tente atualizar."
+        : error.message);
+      return;
+    }
     const temporaryNotice = stored
       ? "Serviço temporariamente indisponível. O histórico está disponível apenas para consulta."
       : "Serviço temporariamente indisponível. Tente novamente.";
@@ -128,7 +134,7 @@ export function useDiary() {
             await discardSession(active);
             active = null;
           }
-          if (!isTemporaryReadFailure(err)) throw err;
+          if (!isTemporaryReadFailure(err) && !(err instanceof HttpError && err.authRateLimited)) throw err;
           await showOfflineCopy(active, err);
           return;
         }

@@ -16,6 +16,8 @@ na avaliação local. O uso da PWA nos dois celulares ainda precisa ser validado
   O teto de IA é de US$ 5 por mês UTC para o conjunto das contas e dos experimentos.
 - API Spring com PostgreSQL e migrações Flyway. A imagem Docker serve a PWA e a API na mesma origem.
   O roteiro de recuperação tem scripts de backup e restauração.
+- Limites públicos de login e consulta de sessão aplicados antes de acessar o PostgreSQL.
+  Durante o limite de sessão, a PWA permite consultar a cópia válida da mesma sessão.
 
 ## Validado
 
@@ -45,13 +47,35 @@ na avaliação local. O uso da PWA nos dois celulares ainda precisa ser validado
    português, latência e custo por rascunho correto dentro do teto compartilhado.
    [Ensaio de voz](../../README.md#voz-e-experimento-pago)
 
+## Limites de login e sessão
+
+| Rota | Por IP | Por instância | Janela |
+| --- | ---: | ---: | ---: |
+| `GET` e `HEAD /api/session` combinados | 30 | 60 | 10 minutos |
+| `POST /api/login` | 6 | 12 | 5 minutos |
+
+A primeira requisição admitida abre a janela da rota. O excesso recebe `429` com
+`Retry-After` em segundos até a renovação, `Cache-Control: no-store` e
+`X-Budgeting-Error: auth-rate-limited`. Aguarde a janela para tentar entrar de novo ou
+toque em **Atualizar** para consultar a sessão. Os contadores reiniciam com o processo
+e foram dimensionados para uma única instância.
+
+Por padrão, vale o IP da conexão direta. No [card #6](https://github.com/eduardo-fcarvalho/budgeting-with-ai/issues/6),
+verifique os IPs dos proxies que chegam diretamente à aplicação no Fly.io antes de habilitar
+`AUTH_TRUSTED_PROXIES`. Configure somente esses endereços IPv4 ou IPv6 literais, separados
+por vírgulas, e mantenha `server.forward-headers-strategy=none` para preservar o IP da conexão.
+O aplicativo aceita um único IP literal em `Fly-Client-IP` quando o IP da conexão está na
+lista. Se a lista estiver vazia ou o cabeçalho estiver ausente ou inválido, vale o IP da conexão.
+Na validação do deploy, confira que clientes diferentes atrás do proxy recebem cotas por IP
+independentes. [Cabeçalhos do Fly Proxy](https://docs.fly.io/networking/request-headers/)
+
 ## Cobertura e CI
 
 | Verificação | O que cobre |
 | --- | --- |
 | Guardrails | Regras dos hooks e proteção das migrações Flyway existentes na base do PR. |
-| API | Sessões e isolamento, limites de gastos em centavos, repetição e rollback, contrato de voz com provedor simulado e reserva concorrente no PostgreSQL. |
-| PWA | Valores e períodos, edição e rascunhos, consulta offline e recuperação após falhas HTTP, logout e revogação de sessão na reconexão ou com falha na limpeza local. |
+| API | Sessões e isolamento, cotas públicas de login e sessão, limites de gastos em centavos, repetição e rollback, contrato de voz com provedor simulado e reserva concorrente no PostgreSQL. |
+| PWA | Valores e períodos, edição e rascunhos, consulta offline e recuperação após falhas HTTP ou limite de sessão, logout e revogação de sessão na reconexão ou com falha na limpeza local. |
 | Imagem | Login, gasto e categoria pessoal persistidos, consulta offline e troca de conta no mesmo navegador com a aplicação empacotada. |
 | Recuperação sob demanda | Backup de dados fictícios, restauração em banco vazio, exclusão das sessões e teto de voz esgotado no mês UTC. |
 
