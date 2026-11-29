@@ -37,7 +37,12 @@ self.addEventListener('fetch', event => {
   const cached = () => caches.match(file, { cacheName: name });
   if (file === '/index.html' && event.request.mode === 'navigate') {
     event.respondWith(fetch(event.request, { cache: 'no-store' })
-      .catch(async () => (await cached()) || Response.error()));
+      .catch(() => Response.error())
+      .then(async response => {
+        if (response.type === 'error' || (response.status >= 500 && response.status < 600))
+          return (await cached().catch(() => undefined)) || response;
+        return response;
+      }));
     return;
   }
   event.respondWith(cached().then(response => response || fetch(event.request)));

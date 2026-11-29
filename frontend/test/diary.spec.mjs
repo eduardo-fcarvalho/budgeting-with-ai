@@ -4,6 +4,7 @@ import { readFile } from "node:fs/promises";
 import { extname } from "node:path";
 
 const profiles = new Map();
+const readFailures = new Map();
 const loginPassword = "somente-teste";
 let account = null;
 let server;
@@ -13,6 +14,15 @@ test.beforeAll(async () => {
   // Fictitious single browser session. Data reads also assert the active owner.
   server = createServer(async (req, res) => {
     const { pathname: path } = new URL(req.url, "http://localhost");
+    if (req.method === "GET" && readFailures.has(path)) {
+      const status = readFailures.get(path);
+      if (status === null) return;
+      res.writeHead(status, {
+        "Content-Type": "text/plain",
+        "Cache-Control": "no-store",
+      });
+      return res.end("Falha simulada do servidor.");
+    }
     if (path.startsWith("/api/")) {
       const chunks = [];
       for await (const chunk of req) chunks.push(chunk);
@@ -39,7 +49,10 @@ test.beforeAll(async () => {
         return send({});
       }
       if (!account) return send({}, 401);
-      if (req.headers["x-account-id"] !== account) return send({}, 409);
+      if (req.headers["x-account-id"] !== account) {
+        res.setHeader("X-Budgeting-Error", "account-mismatch");
+        return send({}, 409);
+      }
       const rows = profiles.get(account);
       if (path === "/api/drafts") {
         const start = bytes.indexOf("RIFF");
@@ -99,6 +112,10 @@ test.beforeAll(async () => {
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
   url = "http://127.0.0.1:" + server.address().port;
 });
+test.afterEach(() => {
+  account = null;
+  readFailures.clear();
+});
 test.afterAll(async () => {
   await new Promise((resolve) => server.close(resolve));
 });
@@ -131,6 +148,228 @@ async function cachedHistoryCounts(page) {
     }
   });
 }
+
+async function synchronizedDiary(page) {
+  account = null;
+  const email = "historico@example.test";
+  const expense = {
+    id: "historico", date: "2026-03-15", description: "Gasto fictício sincronizado",
+    amount: 850, category: "Transporte",
+  };
+  profiles.set(email, new Map([[expense.id, expense]]));
+  await page.clock.setFixedTime(new Date(2026, 2, 15, 12));
+  await page.goto(url);
+  await login(page, email);
+  const saved = page.getByRole("heading", { name: expense.description });
+  await expect(saved).toBeVisible();
+  await expect.poll(() => cachedHistoryCounts(page)).toEqual({ snapshots: 1, expenses: 1 });
+  return { saved, email, expense };
+}
+
+for (const endpoint of ["session", "expenses", "categories"]) {
+  test(`erro 503 em ${endpoint} preserva consulta do histórico e permite atualizar`, async ({ page }) => {
+    const { saved, email, expense } = await synchronizedDiary(page);
+    const lastSync = page.getByText(/^Última sincronização/);
+    const previouslySyncedAt = await lastSync.textContent();
+    const add = page.getByRole("button", { name: "Novo gasto" });
+    const notice = page.getByText("Serviço temporariamente indisponível. O histórico está disponível apenas para consulta.");
+    const path = `/api/${endpoint}`;
+    readFailures.set(path, 503);
+    profiles.get(email).set(expense.id, { ...expense, description: "Gasto atualizado no servidor" });
+    await page.clock.setFixedTime(new Date(2026, 2, 15, 13));
+
+    const denied = page.waitForResponse((response) => response.url() === url + path && response.status() === 503);
+    await page.reload();
+    await denied;
+    await expect(saved).toBeVisible();
+    await expect(notice).toBeVisible();
+    await expect(lastSync).toHaveText(previouslySyncedAt);
+    await expect(add).toBeDisabled();
+    await expect(page.getByRole("button", { name: "Registrar por voz" })).toBeDisabled();
+    await expect(page.getByRole("button", { name: "Editar" })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Excluir" })).toHaveCount(0);
+
+    readFailures.delete(path);
+    await page.getByRole("button", { name: "Atualizar" }).click();
+    await expect(page.getByRole("heading", { name: "Gasto atualizado no servidor" })).toBeVisible();
+    await expect(notice).toHaveCount(0);
+    await expect(lastSync).not.toHaveText(previouslySyncedAt);
+    await expect(add).toBeEnabled();
+  });
+}
+
+test("reabrir no erro 502 usa a página sincronizada quando ela está em cache", async ({ page }) => {
+  const { saved } = await synchronizedDiary(page);
+  await expect.poll(() => page.evaluate(() => Boolean(navigator.serviceWorker.controller))).toBe(true);
+
+  readFailures.set("/", 502);
+  readFailures.set("/api/session", 503);
+  expect((await page.reload()).status()).toBe(200);
+  await expect(saved).toBeVisible();
+  await expect(page.getByRole("button", { name: "Novo gasto" })).toBeDisabled();
+  readFailures.delete("/api/session");
+
+  readFailures.set("/", 404);
+  expect((await page.reload()).status()).toBe(404);
+  const removed = await page.evaluate(async () => {
+    const shell = (await caches.keys()).find((key) => key.startsWith("budgeting-shell-"));
+    return shell && (await caches.open(shell)).delete("/index.html");
+  });
+  expect(removed).toBe(true);
+
+  readFailures.set("/", 502);
+  expect((await page.reload()).status()).toBe(502);
+  readFailures.delete("/");
+  expect((await page.reload()).status()).toBe(200);
+  await expect(saved).toBeVisible();
+});
+
+test("logout pendente durante erro 503 oculta o histórico até encerrar a sessão", async ({ page }) => {
+  const { saved, email } = await synchronizedDiary(page);
+  await page.getByRole("button", { name: "Ajustes" }).click();
+  readFailures.set("/api/session", 503);
+  await page.getByRole("button", { name: "Sair" }).click();
+  await expect(page.getByRole("heading", { name: "Entrar" })).toBeVisible();
+  await page.reload();
+  const reconnect = page.getByRole("button", { name: "Verificar conexão" });
+  await expect(reconnect).toBeVisible();
+  await expect(saved).toHaveCount(0);
+  expect(account === email).toBe(true);
+
+  readFailures.delete("/api/session");
+  await reconnect.click();
+  await expect.poll(() => account === null).toBe(true);
+  await expect.poll(() => cachedHistoryCounts(page)).toEqual({ snapshots: 0, expenses: 0 });
+  await expect(saved).toHaveCount(0);
+});
+
+test("primeira leitura indisponível após troca de conta não reapresenta a cópia anterior", async ({ page }) => {
+  const { saved, expense } = await synchronizedDiary(page);
+  const nextExpense = { ...expense, description: "Gasto fictício da outra conta" };
+  const otherAccount = "outra-conta@example.test";
+  profiles.set(otherAccount, new Map([[nextExpense.id, nextExpense]]));
+  readFailures.set("/api/expenses", 503);
+  account = otherAccount;
+
+  const refresh = page.getByRole("button", { name: "Atualizar" });
+  const firstRead = page.waitForResponse((response) => response.url() === url + "/api/expenses" && response.status() === 503);
+  await refresh.click();
+  await firstRead;
+  await expect(page.getByText("Nenhuma cópia do histórico disponível.")).toBeVisible();
+  await expect(saved).toHaveCount(0);
+  expect(await cachedHistoryCounts(page)).toEqual({ snapshots: 0, expenses: 0 });
+
+  readFailures.delete("/api/expenses");
+  await refresh.click();
+  await expect(page.getByRole("heading", { name: nextExpense.description })).toBeVisible();
+  await expect(saved).toHaveCount(0);
+});
+
+test("rejeição de acesso invalida o histórico mesmo após outra leitura responder 503", async ({ page }) => {
+  const { saved } = await synchronizedDiary(page);
+  readFailures.set("/api/expenses", 503);
+  const failedRead = page.waitForResponse((response) => response.url() === url + "/api/expenses" && response.status() === 503);
+  await page.route(url + "/api/categories", async (route) => {
+    await failedRead;
+    await route.fulfill({ status: 409, json: {} });
+  });
+  await page.getByRole("button", { name: "Atualizar" }).click();
+  await expect(page.getByRole("heading", { name: "Entrar" })).toBeVisible();
+  await expect(saved).toHaveCount(0);
+  expect(await cachedHistoryCounts(page)).toEqual({ snapshots: 0, expenses: 0 });
+
+  readFailures.set("/api/session", 503);
+  await page.reload();
+  await expect(page.getByRole("button", { name: "Verificar conexão" })).toBeVisible();
+  await expect(saved).toHaveCount(0);
+});
+
+for (const status of [401, 409]) {
+  test(`exclusão rejeitada com ${status} invalida a cópia antes da revalidação`, async ({ page, context }) => {
+    const { expense } = await synchronizedDiary(page);
+    await page.route(`${url}/api/expenses/${expense.id}`, (route) => {
+      account = status === 401 ? null : "outra-conta@example.test";
+      // Manter a consulta de sessão pendente até a aba fechar.
+      readFailures.set("/api/session", null);
+      return route.continue();
+    });
+    await page.getByRole("button", { name: "Excluir", exact: true }).click();
+    const rejection = page.waitForResponse(response =>
+      response.request().method() === "DELETE" && response.status() === status,
+    );
+    const revalidation = page.waitForRequest(url + "/api/session");
+    await page.getByRole("button", { name: "Sim, excluir" }).click();
+    await rejection;
+    await revalidation;
+    await page.close();
+
+    readFailures.set("/api/session", 503);
+    const reopened = await context.newPage();
+    await reopened.clock.setFixedTime(new Date(2026, 2, 15, 12));
+    await reopened.goto(url);
+    await expect(reopened.getByRole("button", { name: "Verificar conexão" })).toBeVisible();
+    await expect(reopened.getByRole("heading", { name: expense.description })).toHaveCount(0);
+    expect(await cachedHistoryCounts(reopened)).toEqual({ snapshots: 0, expenses: 0 });
+  });
+}
+
+test("conflito de repetição mantém campos e cópia sem revalidar a sessão", async ({ page }) => {
+  const { email } = await synchronizedDiary(page);
+  const requests = [];
+  await page.route(url + "/api/expenses", async (route) => {
+    if (route.request().method() !== "POST") return route.continue();
+    requests.push(route.request().postDataJSON());
+    if (requests.length === 1) {
+      await route.fetch();
+      return route.abort();
+    }
+    return route.fulfill({
+      status: 409,
+      json: {},
+      headers: { "X-Budgeting-Error": "expense-retry-conflict" },
+    });
+  });
+  await page.getByRole("button", { name: "Novo gasto" }).click();
+  await page.getByRole("button", { name: "Preencher manualmente" }).click();
+  const editor = page.getByRole("dialog", { name: "Novo gasto" });
+  const description = editor.getByLabel("Descrição");
+  const price = editor.getByLabel("Valor (R$)", { exact: true });
+  const date = editor.getByLabel("Data", { exact: true });
+  const category = editor.getByLabel("Categoria", { exact: true });
+  const save = editor.getByRole("button", { name: "Confirmar gasto" });
+  const alert = editor.getByRole("alert");
+  await description.fill("Primeiro envio fictício");
+  await price.fill("21,90");
+  await date.fill("2026-03-12");
+  await category.fill("Casa");
+  await save.click();
+  await expect(alert).toContainText("Sem resposta do servidor");
+  expect(profiles.get(email).get(requests[0].id)).toEqual(requests[0]);
+
+  let sessionRequests = 0;
+  await page.route(url + "/api/session", (route) => {
+    sessionRequests++;
+    return route.fulfill({ status: 503, json: {} });
+  });
+  await description.fill("Segunda versão fictícia");
+  const conflict = page.waitForResponse(response =>
+    response.request().method() === "POST" && response.status() === 409,
+  );
+  await save.click();
+  await conflict;
+  await expect(alert).toBeVisible();
+  await expect(alert).not.toContainText("Sem resposta do servidor");
+  await expect(description).toHaveValue("Segunda versão fictícia");
+  await expect(price).toHaveValue("21,90");
+  await expect(date).toHaveValue("2026-03-12");
+  await expect(category).toHaveValue("Casa");
+  expect(requests).toHaveLength(2);
+  expect(requests[1].id).toBe(requests[0].id);
+  expect(requests[1].description).not.toBe(requests[0].description);
+  expect(sessionRequests).toBe(0);
+  expect(profiles.get(email).get(requests[0].id)).toEqual(requests[0]);
+  expect(await cachedHistoryCounts(page)).toEqual({ snapshots: 1, expenses: 1 });
+});
 
 test("consulta offline e logout eliminam o histórico em todas as abas", async ({
   page,

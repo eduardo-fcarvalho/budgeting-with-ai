@@ -14,6 +14,32 @@ import {
 } from "./storage";
 import { type Expense, type Snapshot } from "./domain";
 
+const offlineNotice = "Consulta offline. Reconecte para registrar ou atualizar gastos.";
+
+function isTemporaryReadFailure(error: unknown) {
+  return (
+    isNetworkError(error) ||
+    (error instanceof HttpError && error.status >= 500 && error.status < 600)
+  );
+}
+
+function isAccessRejection(error: unknown) {
+  return error instanceof HttpError && (
+    error.status === 401 || error.status === 403 ||
+    (error.status === 409 && error.code !== "expense-retry-conflict")
+  );
+}
+
+async function readDiary<T>(path: string, headers: Record<string, string>) {
+  try {
+    return { ok: true as const, value: await api<T>(path, { headers }) };
+  } catch (error) {
+    // An access rejection must win even if the other read already failed.
+    if (isAccessRejection(error)) throw error;
+    return { ok: false as const, error };
+  }
+}
+
 export function useDiary() {
   const [marker, setMarker] = useState<Marker | null>(null);
   const [data, setData] = useState<Snapshot | null>(null);
@@ -38,15 +64,44 @@ export function useDiary() {
       setBusy(jobs.current !== 0);
     }
   }, []);
+  async function discardSession(active: Marker) {
+    assertCurrent(active);
+    adopt(null);
+    setOnline(false);
+    await change(active, null);
+  }
+  async function showOfflineCopy(active: Marker | null, error: unknown) {
+    setOnline(false);
+    const stored = active && !active.pending ? await snapshot(active) : null;
+    if (active?.pending) await forgetSnapshot(active);
+    assertCurrent(active);
+    adopt(active?.pending ? null : active);
+    setData(stored ?? null);
+    const temporaryNotice = stored
+      ? "Serviço temporariamente indisponível. O histórico está disponível apenas para consulta."
+      : "Serviço temporariamente indisponível. Tente novamente.";
+    setNotice(isNetworkError(error) ? offlineNotice : temporaryNotice);
+  }
   async function load(active: Marker) {
     assertCurrent(active);
     const headers = { "X-Account-ID": active.user };
     const [expenses, categories] = await Promise.all([
-      api<Expense[]>("expenses", { headers }),
-      api<string[]>("categories", { headers }),
-    ]);
+      readDiary<Expense[]>("expenses", headers),
+      readDiary<string[]>("categories", headers),
+    ]).catch(async (error: unknown) => {
+      await discardSession(active);
+      throw error;
+    });
     assertCurrent(active);
-    const next = { expenses, categories, syncedAt: new Date().toISOString() };
+    if (!expenses.ok && !isTemporaryReadFailure(expenses.error))
+      throw expenses.error;
+    if (!categories.ok) throw categories.error;
+    if (!expenses.ok) throw expenses.error;
+    const next = {
+      expenses: expenses.value,
+      categories: categories.value,
+      syncedAt: new Date().toISOString(),
+    };
     setData(next);
     try {
       await saveSnapshot(active, next);
@@ -57,7 +112,7 @@ export function useDiary() {
       );
     }
   }
-  const refresh = useCallback(async () => {
+  const refresh = useCallback(async (rejectedMarker?: Marker) => {
     try {
       await task(async () => {
         let active = current();
@@ -66,17 +121,15 @@ export function useDiary() {
         try {
           session = await api<Session>("session");
         } catch (err) {
-          if (!isNetworkError(err)) throw err;
-          setOnline(false);
-          if (active?.pending) await forgetSnapshot(active);
-          else if (active) {
-            const stored = await snapshot(active);
-            adopt(active);
-            setData(stored || null);
-          } else adopt(null);
-          setNotice(
-            "Consulta offline. Reconecte para registrar ou atualizar gastos.",
-          );
+          if (
+            active && !active.pending &&
+            (isAccessRejection(err) || same(active, rejectedMarker ?? null))
+          ) {
+            await discardSession(active);
+            active = null;
+          }
+          if (!isTemporaryReadFailure(err)) throw err;
+          await showOfflineCopy(active, err);
           return;
         }
         assertCurrent(active);
@@ -90,29 +143,27 @@ export function useDiary() {
           }
           active = await change(active, null);
         }
-        if (active?.user !== (session.user ?? undefined))
+        if (active?.user !== (session.user ?? undefined)) {
+          adopt(null);
           active = await change(active, session.user);
+        }
         adopt(active);
         csrf.current = session.csrf;
-        setOnline(true);
         setNotice("");
         if (active) {
           try {
             await load(active);
           } catch (error) {
-            if (!isNetworkError(error)) throw error;
-            const stored = await snapshot(active);
-            setData(stored || null);
-            throw error;
+            if (!isTemporaryReadFailure(error)) throw error;
+            await showOfflineCopy(active, error);
+            return;
           }
         }
+        setOnline(true);
       });
     } catch (err) {
       setOnline(false);
-      if (!isNetworkError(err)) {
-        adopt(null);
-        setData(null);
-      }
+      adopt(null);
       setNotice(message(err));
     }
   }, [task]);
@@ -134,19 +185,18 @@ export function useDiary() {
     };
     const offline = () => {
       setOnline(false);
-      setNotice(
-        "Consulta offline. Reconecte para registrar ou atualizar gastos.",
-      );
+      setNotice(offlineNotice);
     };
+    const reconnect = () => void refresh();
     void refresh();
     addEventListener("storage", reload);
-    addEventListener("online", refresh);
+    addEventListener("online", reconnect);
     addEventListener("offline", offline);
     addEventListener("pageshow", visible);
     document.addEventListener("visibilitychange", visible);
     return () => {
       removeEventListener("storage", reload);
-      removeEventListener("online", refresh);
+      removeEventListener("online", reconnect);
       removeEventListener("offline", offline);
       removeEventListener("pageshow", visible);
       document.removeEventListener("visibilitychange", visible);
@@ -204,14 +254,20 @@ export function useDiary() {
         };
         if (typeof body === "string")
           headers["Content-Type"] = "application/json";
-        const result = await api<T>(path, { method, body, headers });
+        const result = await api<T>(path, { method, body, headers }).catch(async (error: unknown) => {
+          if (error instanceof HttpError && (
+            error.status === 401 || (error.status === 409 && error.code === "account-mismatch")
+          )) {
+            await discardSession(active);
+          }
+          throw error;
+        });
         assertCurrent(active);
         if (path !== "drafts") await load(active);
         return result;
       });
     } catch (error) {
-      if (error instanceof HttpError && [401, 403, 409].includes(error.status))
-        await refresh();
+      if (isAccessRejection(error)) await refresh(active);
       throw error;
     }
   }

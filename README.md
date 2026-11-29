@@ -3,6 +3,7 @@
 Diário pessoal de gastos em reais, com conferência de lançamentos ditados e consulta offline no celular.
 
 O piloto está em avaliação local. Eduardo aprovou o visual do redesenho do Diário de gastos.
+A consulta do histórico durante falhas temporárias foi validada em navegador.
 A validação nos dois celulares e a decisão de publicação seguem pendentes.
 Consulte o [registro do piloto](docs/versoes/piloto.md) e o [briefing](docs/briefing.md).
 
@@ -21,8 +22,9 @@ A [PoC e seu Compose MySQL](poc/README.md) estão preservados com a documentaç�
 Para criar cada conta, execute no terminal
 `docker compose exec app java -jar /app/app.jar --spring.main.web-application-type=none --budget.account=create`.
 O comando solicita e-mail e senha com entrada de senha oculta. Use `--budget.account=reset`
-para redefinir a senha e revogar as sessões no servidor. Em um celular desconectado, a cópia já sincronizada
-permanece acessível até o logout local ou a próxima verificação da sessão.
+para redefinir a senha e revogar as sessões no servidor. Sem conexão ou durante falhas temporárias
+do servidor, a cópia já sincronizada permanece disponível para consulta enquanto o aparelho mantiver
+a sessão local. Use **Atualizar** quando o serviço voltar.
 Ao tocar em **Sair**, o histórico some de todas as abas. Com conexão, a sessão é
 encerrada no servidor mesmo se a limpeza da cópia local precisar ser repetida.
 

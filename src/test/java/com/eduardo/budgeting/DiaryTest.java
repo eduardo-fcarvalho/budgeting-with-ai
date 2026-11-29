@@ -87,7 +87,9 @@ class DiaryTest {
         var a = login(first);
         var b = login(second);
         assertThat(a.read("/v3/api-docs")).contains("/api/drafts");
-        assertThat(a.request("GET",url,"application/json","",second.toString()).statusCode()).isEqualTo(409);
+        var mismatch = a.request("GET",url,"application/json","",second.toString());
+        assertThat(mismatch.statusCode()).isEqualTo(409);
+        assertThat(mismatch.headers().firstValue("X-Budgeting-Error")).contains("account-mismatch");
         var token=a.token;
         a.token=null;
         assertThat(a.request("POST",url,"application/json",expense,null).statusCode()).isEqualTo(403);
@@ -154,8 +156,9 @@ class DiaryTest {
 
         assertThat(browser.request("POST", "/api/expenses", "application/json", original, null).statusCode())
                 .isEqualTo(201);
-        assertThat(browser.request("POST", "/api/expenses", "application/json", conflict, null).statusCode())
-                .isEqualTo(409);
+        var retry = browser.request("POST", "/api/expenses", "application/json", conflict, null);
+        assertThat(retry.statusCode()).isEqualTo(409);
+        assertThat(retry.headers().firstValue("X-Budgeting-Error")).contains("expense-retry-conflict");
         var expenses = json.readTree(browser.read("/api/expenses"));
         assertThat(expenses.size()).isEqualTo(1);
         assertThat(expenses.get(0).get("amount").asLong()).isEqualTo(4290);
