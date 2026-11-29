@@ -246,27 +246,50 @@ test("reabrir no erro 502 usa a página sincronizada quando ela está em cache",
 });
 
 for (const status of [503, 429]) {
-  test(`logout pendente durante erro ${status} oculta o histórico até encerrar a sessão`, async ({ page }) => {
+  test(`logout revoga a sessão mesmo quando a consulta retorna ${status}`, async ({ page }) => {
     const { saved, email } = await synchronizedDiary(page);
     await page.getByRole("button", { name: "Ajustes" }).click();
     readFailures.set("/api/session", status);
+    const logout = page.waitForResponse((response) =>
+      response.url() === url + "/api/logout" && response.request().method() === "POST",
+    );
     await page.getByRole("button", { name: "Sair" }).click();
+    expect((await logout).ok()).toBe(true);
     await expect(page.getByRole("heading", { name: "Entrar" })).toBeVisible();
-    await page.reload();
-    const reconnect = page.getByRole("button", { name: "Verificar conexão" });
-    await expect(reconnect).toBeVisible();
-    if (status === 429)
-      await expect(page.getByText("Muitas solicitações. Aguarde e tente novamente.")).toBeVisible();
-    await expect(saved).toHaveCount(0);
-    expect(account === email).toBe(true);
-
-    readFailures.delete("/api/session");
-    await reconnect.click();
-    await expect.poll(() => account === null).toBe(true);
+    const history = await page.request.get(url + "/api/expenses", { headers: { "X-Account-ID": email } });
+    expect(history.status()).toBe(401);
+    expect((await page.request.get(url + "/api/session")).status()).toBe(status);
     await expect.poll(() => cachedHistoryCounts(page)).toEqual({ snapshots: 0, expenses: 0 });
     await expect(saved).toHaveCount(0);
   });
 }
+
+test("token rejeitado mantém a saída pendente durante o limite de sessão", async ({ page }) => {
+  const { saved, email } = await synchronizedDiary(page);
+  const logoutUrl = url + "/api/logout";
+  await page.route(logoutUrl, (route) => route.fulfill({ status: 403 }), { times: 1 });
+  await page.getByRole("button", { name: "Ajustes" }).click();
+  readFailures.set("/api/session", 429);
+  const rejected = page.waitForResponse((response) => response.url() === logoutUrl);
+  await page.getByRole("button", { name: "Sair" }).click();
+  expect((await rejected).status()).toBe(403);
+  await expect(page.getByRole("heading", { name: "Entrar" })).toBeVisible();
+  await expect(page.getByText("Muitas solicitações. Aguarde e tente novamente.")).toBeVisible();
+  await expect(saved).toHaveCount(0);
+  expect(account).toBe(email);
+
+  const retryRequests = [];
+  page.on("request", (request) => {
+    if (request.url() === url + "/api/session" || request.url() === logoutUrl)
+      retryRequests.push(request.method());
+  });
+  readFailures.delete("/api/session");
+  await page.getByRole("button", { name: "Verificar conexão" }).click();
+  await expect.poll(() => account).toBeNull();
+  await expect.poll(() => cachedHistoryCounts(page)).toEqual({ snapshots: 0, expenses: 0 });
+  expect(retryRequests).toEqual(["GET", "POST"]);
+  await expect(saved).toHaveCount(0);
+});
 
 test("primeira leitura indisponível após troca de conta não reapresenta a cópia anterior", async ({ page }) => {
   const { saved, expense } = await synchronizedDiary(page);

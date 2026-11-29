@@ -30,6 +30,10 @@ function isAccessRejection(error: unknown) {
   );
 }
 
+function isLogoutTokenRejected(error: unknown) {
+  return error instanceof HttpError && (error.status === 401 || error.status === 403);
+}
+
 async function readDiary<T>(path: string, headers: Record<string, string>) {
   try {
     return { ok: true as const, value: await api<T>(path, { headers }) };
@@ -46,7 +50,7 @@ export function useDiary() {
   const [busy, setBusy] = useState(true);
   const [online, setOnline] = useState(false);
   const [notice, setNotice] = useState("");
-  const csrf = useRef("");
+  const csrf = useRef<{ epoch: string; token: string } | null>(null);
   const markerRef = useRef<Marker | null>(null);
   const jobs = useRef(0);
   const adopt = (next: Marker | null) => {
@@ -66,9 +70,24 @@ export function useDiary() {
   }, []);
   async function discardSession(active: Marker) {
     assertCurrent(active);
+    csrf.current = null;
     adopt(null);
     setOnline(false);
     await change(active, null);
+  }
+  async function finishLogout(active: Marker, token: string) {
+    csrf.current = { epoch: active.epoch, token };
+    await api("logout", {
+      method: "POST",
+      headers: { "X-CSRF-TOKEN": token },
+    }).catch((error: unknown) => {
+      if (isLogoutTokenRejected(error)) csrf.current = null;
+      throw error;
+    });
+    csrf.current = null;
+    await change(active, null);
+    setNotice("");
+    setOnline(true);
   }
   async function showOfflineCopy(active: Marker | null, error: unknown) {
     setOnline(false);
@@ -123,6 +142,14 @@ export function useDiary() {
       await task(async () => {
         let active = current();
         if (!same(active, markerRef.current)) adopt(null);
+        if (active?.pending && csrf.current?.epoch === active.epoch) {
+          try {
+            await finishLogout(active, csrf.current.token);
+            return;
+          } catch (err) {
+            if (!isLogoutTokenRejected(err)) throw err;
+          }
+        }
         let session: Session;
         try {
           session = await api<Session>("session");
@@ -141,11 +168,8 @@ export function useDiary() {
         assertCurrent(active);
         if (active?.pending) {
           if (session.user === active.user) {
-            await api("logout", {
-              method: "POST",
-              headers: { "X-CSRF-TOKEN": session.csrf },
-            });
-            session = await api<Session>("session");
+            await finishLogout(active, session.csrf);
+            return;
           }
           active = await change(active, null);
         }
@@ -154,7 +178,7 @@ export function useDiary() {
           active = await change(active, session.user);
         }
         adopt(active);
-        csrf.current = session.csrf;
+        csrf.current = active ? { epoch: active.epoch, token: session.csrf } : null;
         setNotice("");
         if (active) {
           try {
@@ -254,8 +278,10 @@ export function useDiary() {
     try {
       return await task(async () => {
         assertCurrent(active);
+        const session = csrf.current;
+        if (session?.epoch !== active.epoch) throw new Error("Sua sessão mudou. Atualize a página.");
         const headers: Record<string, string> = {
-          "X-CSRF-TOKEN": csrf.current,
+          "X-CSRF-TOKEN": session.token,
           "X-Account-ID": active.user,
         };
         if (typeof body === "string")
