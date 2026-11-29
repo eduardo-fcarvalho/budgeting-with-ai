@@ -24,7 +24,10 @@ function isTemporaryReadFailure(error: unknown) {
 }
 
 function isAccessRejection(error: unknown) {
-  return error instanceof HttpError && [401, 403, 409].includes(error.status);
+  return error instanceof HttpError && (
+    error.status === 401 || error.status === 403 ||
+    (error.status === 409 && error.code !== "expense-retry-conflict")
+  );
 }
 
 async function readDiary<T>(path: string, headers: Record<string, string>) {
@@ -251,7 +254,14 @@ export function useDiary() {
         };
         if (typeof body === "string")
           headers["Content-Type"] = "application/json";
-        const result = await api<T>(path, { method, body, headers });
+        const result = await api<T>(path, { method, body, headers }).catch(async (error: unknown) => {
+          if (error instanceof HttpError && (
+            error.status === 401 || (error.status === 409 && error.code === "account-mismatch")
+          )) {
+            await discardSession(active);
+          }
+          throw error;
+        });
         assertCurrent(active);
         if (path !== "drafts") await load(active);
         return result;

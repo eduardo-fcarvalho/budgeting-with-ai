@@ -1,5 +1,6 @@
 package com.eduardo.budgeting;
 
+import jakarta.servlet.http.HttpServletResponse;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.*;
 import java.security.Principal;
@@ -40,7 +41,7 @@ class Expenses {
     @PostMapping("/expenses")
     @Transactional
     @ResponseStatus(HttpStatus.CREATED)
-    Expense create(Principal user, @RequestBody @Valid Expense input) {
+    Expense create(Principal user, @RequestBody @Valid Expense input, HttpServletResponse response) {
         var owner = owner(user);
         ensureCategory(owner, input.category());
         int inserted = db.sql("""
@@ -51,6 +52,7 @@ class Expenses {
         if (inserted == 0 && !(saved.description().equals(input.description().strip()) &&
                 saved.amount().equals(input.amount()) && saved.date().equals(input.date()) &&
                 saved.category().equalsIgnoreCase(input.category().strip()))) {
+            response.setHeader("X-Budgeting-Error", "expense-retry-conflict");
             throw new ResponseStatusException(HttpStatus.CONFLICT);
         }
         return saved;

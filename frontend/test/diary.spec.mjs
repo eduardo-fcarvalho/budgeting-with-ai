@@ -15,7 +15,9 @@ test.beforeAll(async () => {
   server = createServer(async (req, res) => {
     const { pathname: path } = new URL(req.url, "http://localhost");
     if (req.method === "GET" && readFailures.has(path)) {
-      res.writeHead(readFailures.get(path), {
+      const status = readFailures.get(path);
+      if (status === null) return;
+      res.writeHead(status, {
         "Content-Type": "text/plain",
         "Cache-Control": "no-store",
       });
@@ -47,7 +49,10 @@ test.beforeAll(async () => {
         return send({});
       }
       if (!account) return send({}, 401);
-      if (req.headers["x-account-id"] !== account) return send({}, 409);
+      if (req.headers["x-account-id"] !== account) {
+        res.setHeader("X-Budgeting-Error", "account-mismatch");
+        return send({}, 409);
+      }
       const rows = profiles.get(account);
       if (path === "/api/drafts") {
         const start = bytes.indexOf("RIFF");
@@ -279,23 +284,91 @@ test("rejeição de acesso invalida o histórico mesmo após outra leitura respo
   await expect(saved).toHaveCount(0);
 });
 
-test("exclusão com sessão revogada oculta o histórico durante erro 503 na revalidação", async ({ page }) => {
-  const { saved, expense } = await synchronizedDiary(page);
-  await page.route(`${url}/api/expenses/${expense.id}`, (route) => {
-    account = null;
-    readFailures.set("/api/session", 503);
-    return route.fulfill({ status: 401, json: {} });
-  });
-  await page.getByRole("button", { name: "Excluir", exact: true }).click();
-  await page.getByRole("button", { name: "Sim, excluir" }).click();
-  const reconnect = page.getByRole("button", { name: "Verificar conexão" });
-  await expect(reconnect).toBeVisible();
-  await expect(saved).toHaveCount(0);
+for (const status of [401, 409]) {
+  test(`exclusão rejeitada com ${status} invalida a cópia antes da revalidação`, async ({ page, context }) => {
+    const { expense } = await synchronizedDiary(page);
+    await page.route(`${url}/api/expenses/${expense.id}`, (route) => {
+      account = status === 401 ? null : "outra-conta@example.test";
+      // Manter a consulta de sessão pendente até a aba fechar.
+      readFailures.set("/api/session", null);
+      return route.continue();
+    });
+    await page.getByRole("button", { name: "Excluir", exact: true }).click();
+    const rejection = page.waitForResponse(response =>
+      response.request().method() === "DELETE" && response.status() === status,
+    );
+    const revalidation = page.waitForRequest(url + "/api/session");
+    await page.getByRole("button", { name: "Sim, excluir" }).click();
+    await rejection;
+    await revalidation;
+    await page.close();
 
-  await page.reload();
-  await expect(reconnect).toBeVisible();
-  await expect(saved).toHaveCount(0);
-  expect(await cachedHistoryCounts(page)).toEqual({ snapshots: 0, expenses: 0 });
+    readFailures.set("/api/session", 503);
+    const reopened = await context.newPage();
+    await reopened.clock.setFixedTime(new Date(2026, 2, 15, 12));
+    await reopened.goto(url);
+    await expect(reopened.getByRole("button", { name: "Verificar conexão" })).toBeVisible();
+    await expect(reopened.getByRole("heading", { name: expense.description })).toHaveCount(0);
+    expect(await cachedHistoryCounts(reopened)).toEqual({ snapshots: 0, expenses: 0 });
+  });
+}
+
+test("conflito de repetição mantém campos e cópia sem revalidar a sessão", async ({ page }) => {
+  const { email } = await synchronizedDiary(page);
+  const requests = [];
+  await page.route(url + "/api/expenses", async (route) => {
+    if (route.request().method() !== "POST") return route.continue();
+    requests.push(route.request().postDataJSON());
+    if (requests.length === 1) {
+      await route.fetch();
+      return route.abort();
+    }
+    return route.fulfill({
+      status: 409,
+      json: {},
+      headers: { "X-Budgeting-Error": "expense-retry-conflict" },
+    });
+  });
+  await page.getByRole("button", { name: "Novo gasto" }).click();
+  await page.getByRole("button", { name: "Preencher manualmente" }).click();
+  const editor = page.getByRole("dialog", { name: "Novo gasto" });
+  const description = editor.getByLabel("Descrição");
+  const price = editor.getByLabel("Valor (R$)", { exact: true });
+  const date = editor.getByLabel("Data", { exact: true });
+  const category = editor.getByLabel("Categoria", { exact: true });
+  const save = editor.getByRole("button", { name: "Confirmar gasto" });
+  const alert = editor.getByRole("alert");
+  await description.fill("Primeiro envio fictício");
+  await price.fill("21,90");
+  await date.fill("2026-03-12");
+  await category.fill("Casa");
+  await save.click();
+  await expect(alert).toContainText("Sem resposta do servidor");
+  expect(profiles.get(email).get(requests[0].id)).toEqual(requests[0]);
+
+  let sessionRequests = 0;
+  await page.route(url + "/api/session", (route) => {
+    sessionRequests++;
+    return route.fulfill({ status: 503, json: {} });
+  });
+  await description.fill("Segunda versão fictícia");
+  const conflict = page.waitForResponse(response =>
+    response.request().method() === "POST" && response.status() === 409,
+  );
+  await save.click();
+  await conflict;
+  await expect(alert).toBeVisible();
+  await expect(alert).not.toContainText("Sem resposta do servidor");
+  await expect(description).toHaveValue("Segunda versão fictícia");
+  await expect(price).toHaveValue("21,90");
+  await expect(date).toHaveValue("2026-03-12");
+  await expect(category).toHaveValue("Casa");
+  expect(requests).toHaveLength(2);
+  expect(requests[1].id).toBe(requests[0].id);
+  expect(requests[1].description).not.toBe(requests[0].description);
+  expect(sessionRequests).toBe(0);
+  expect(profiles.get(email).get(requests[0].id)).toEqual(requests[0]);
+  expect(await cachedHistoryCounts(page)).toEqual({ snapshots: 1, expenses: 1 });
 });
 
 test("consulta offline e logout eliminam o histórico em todas as abas", async ({

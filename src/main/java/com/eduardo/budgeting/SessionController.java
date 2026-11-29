@@ -21,6 +21,7 @@ class SessionController implements WebMvcConfigurer {
                 Principal principal = request.getUserPrincipal();
                 if (expected != null && (principal == null || !expected.equals(principal.getName()))) {
                     response.setStatus(409);
+                    response.setHeader("X-Budgeting-Error", "account-mismatch");
                     return false;
                 }
                 return true;

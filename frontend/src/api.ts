@@ -1,6 +1,7 @@
 export class HttpError extends Error {
   status: number;
-  constructor(status: number) {
+  readonly code: string | null;
+  constructor(status: number, code: string | null) {
     const descriptions: Record<number, string> = {
       400: "Confira os campos e tente novamente.",
       401: "Entre novamente para continuar.",
@@ -13,6 +14,7 @@ export class HttpError extends Error {
     };
     super(descriptions[status] || "Falha no servidor. Tente novamente.");
     this.status = status;
+    this.code = code;
   }
 }
 export type Session = { user: string | null; csrf: string };
@@ -24,7 +26,8 @@ export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
     signal:
       init.signal || AbortSignal.timeout(path === "drafts" ? 75000 : 20000),
   });
-  if (!response.ok) throw new HttpError(response.status);
+  if (!response.ok)
+    throw new HttpError(response.status, response.headers.get("X-Budgeting-Error"));
   if (response.headers.get("content-type")?.includes("json"))
     return response.json();
   return undefined as T;
