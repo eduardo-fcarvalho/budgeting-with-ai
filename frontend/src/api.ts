@@ -1,7 +1,9 @@
 export class HttpError extends Error {
   status: number;
   readonly code: string | null;
+  readonly authRateLimited: boolean;
   constructor(status: number, code: string | null) {
+    const authRateLimited = status === 429 && code === "auth-rate-limited";
     const descriptions: Record<number, string> = {
       400: "Confira os campos e tente novamente.",
       401: "Entre novamente para continuar.",
@@ -12,9 +14,12 @@ export class HttpError extends Error {
       429: "O limite de voz foi atingido. Você pode digitar o gasto.",
       503: "Serviço temporariamente indisponível. Você pode digitar o gasto.",
     };
-    super(descriptions[status] || "Falha no servidor. Tente novamente.");
+    super(authRateLimited
+      ? "Muitas solicitações. Aguarde e tente novamente."
+      : descriptions[status] || "Falha no servidor. Tente novamente.");
     this.status = status;
     this.code = code;
+    this.authRateLimited = authRateLimited;
   }
 }
 export type Session = { user: string | null; csrf: string };
