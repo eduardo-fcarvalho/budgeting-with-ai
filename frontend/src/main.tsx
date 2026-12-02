@@ -268,7 +268,7 @@ function Book({ diary }: { diary: Diary }) {
         category={category}
         onClear={() => (recent ? setHomeCategory : setHistoryCategory)(null)}
         onEdit={(expense) => openEditor("manual", expense)}
-        onDelete={async (id) => { await diary.mutate("expenses/" + id, "DELETE"); }}
+        onDelete={diary.deleteExpense}
         periodLabel={periodName(period, date)}
         recent={recent}
         headingRef={recent ? recentHeading : undefined}
@@ -291,7 +291,16 @@ function Book({ diary }: { diary: Diary }) {
       >
         <div className="screen-content" key={screen}>
           <div className="page-heading"><h1>{screenTitle[screen]}</h1></div>
-          {diary.notice && <p role="status" className="notice">{diary.notice}</p>}
+          {diary.notice && (
+            <div className="notice">
+              <div role="status">{diary.notice}</div>
+              {diary.syncFailed && (
+                <button type="button" className="text" disabled={busy} onClick={() => void diary.refresh()}>
+                  Tentar sincronizar
+                </button>
+              )}
+            </div>
+          )}
           <div className={notice ? "success-banner" : undefined}>
             <div role="status">
               {notice && <><Icon name="check" /><span>{notice.text}</span></>}

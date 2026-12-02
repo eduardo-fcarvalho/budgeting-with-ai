@@ -203,24 +203,20 @@ export function ExpenseEditor({
     event.preventDefault();
     if (saving || diary.busy || !diary.online) return;
     setError("");
-    if (issues.length) {
+    if (issues.length || amount === null) {
       setAttempt((previous) => previous + 1);
       return;
     }
     setSaving(true);
     try {
-      await diary.mutate(
-        expense ? "expenses/" + id : "expenses",
-        expense ? "PUT" : "POST",
-        JSON.stringify({
-          id,
-          description: description.trim(),
-          amount,
-          date,
-          category: cleanCategory,
-        }),
-      );
-      done(date);
+      const saved = await diary.saveExpense({
+        id,
+        description: description.trim(),
+        amount,
+        date,
+        category: cleanCategory,
+      }, Boolean(expense));
+      done(saved.date);
     } catch (err) {
       setError(err instanceof HttpError && err.status === 503
         ? "Falha temporária ao salvar o gasto. Os campos foram mantidos. Tente novamente."
