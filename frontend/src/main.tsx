@@ -268,7 +268,7 @@ function Book({ diary }: { diary: Diary }) {
         category={category}
         onClear={() => (recent ? setHomeCategory : setHistoryCategory)(null)}
         onEdit={(expense) => openEditor("manual", expense)}
-        onDelete={async (id) => { await diary.mutate("expenses/" + id, "DELETE"); }}
+        onDelete={diary.deleteExpense}
         periodLabel={periodName(period, date)}
         recent={recent}
         headingRef={recent ? recentHeading : undefined}
@@ -291,7 +291,16 @@ function Book({ diary }: { diary: Diary }) {
       >
         <div className="screen-content" key={screen}>
           <div className="page-heading"><h1>{screenTitle[screen]}</h1></div>
-          {diary.notice && <p role="status" className="notice">{diary.notice}</p>}
+          {diary.notice && (
+            <div className="notice">
+              <div role="status">{diary.notice}</div>
+              {diary.syncFailed && (
+                <button type="button" className="text" disabled={busy} onClick={() => void diary.retrySync()}>
+                  Tentar sincronizar
+                </button>
+              )}
+            </div>
+          )}
           <div className={notice ? "success-banner" : undefined}>
             <div role="status">
               {notice && <><Icon name="check" /><span>{notice.text}</span></>}
@@ -397,12 +406,13 @@ function Book({ diary }: { diary: Diary }) {
 }
 
 function SyncStatus({ diary }: { diary: Diary }) {
+  const update = diary.syncFailed ? diary.retrySync : diary.refresh;
   return (
     <footer className="sync-status">
       <span>{diary.data
         ? "Última sincronização · " + new Date(diary.data.syncedAt).toLocaleString("pt-BR")
         : "Histórico ainda não sincronizado"}</span>
-      <button className="text" type="button" disabled={diary.busy} onClick={() => void diary.refresh()}>
+      <button className="text" type="button" disabled={diary.busy} onClick={() => void update()}>
         <Icon name="refresh" size={16} /> Atualizar
       </button>
     </footer>

@@ -15,6 +15,7 @@ import {
 import { type Expense, type Snapshot } from "./domain";
 
 const offlineNotice = "Consulta offline. Reconecte para registrar ou atualizar gastos.";
+const pendingSyncNotice = "A sincronização do histórico está pendente.";
 
 function isTemporaryReadFailure(error: unknown) {
   return (
@@ -52,9 +53,13 @@ export function useDiary() {
   const [notice, setNotice] = useState("");
   const csrf = useRef<{ epoch: string; token: string } | null>(null);
   const markerRef = useRef<Marker | null>(null);
+  const pendingSync = useRef<Marker | null>(null);
   const jobs = useRef(0);
   const adopt = (next: Marker | null) => {
-    if (!same(next, markerRef.current)) setData(null);
+    if (!same(next, markerRef.current)) {
+      pendingSync.current = null;
+      setData(null);
+    }
     markerRef.current = next;
     setMarker(next);
   };
@@ -91,6 +96,11 @@ export function useDiary() {
   }
   async function showOfflineCopy(active: Marker | null, error: unknown) {
     setOnline(false);
+    if (active && same(active, pendingSync.current)) {
+      assertCurrent(active);
+      setNotice(pendingSyncNotice);
+      return;
+    }
     const stored = active && !active.pending ? await snapshot(active) : null;
     if (active?.pending) await forgetSnapshot(active);
     assertCurrent(active);
@@ -127,6 +137,10 @@ export function useDiary() {
       categories: categories.value,
       syncedAt: new Date().toISOString(),
     };
+    if (same(active, pendingSync.current)) {
+      pendingSync.current = null;
+      setNotice("");
+    }
     setData(next);
     try {
       await saveSnapshot(active, next);
@@ -179,12 +193,12 @@ export function useDiary() {
         }
         adopt(active);
         csrf.current = active ? { epoch: active.epoch, token: session.csrf } : null;
-        setNotice("");
+        if (!active || !same(active, pendingSync.current)) setNotice("");
         if (active) {
           try {
             await load(active);
           } catch (error) {
-            if (!isTemporaryReadFailure(error)) throw error;
+            if (!isTemporaryReadFailure(error) && !same(active, pendingSync.current)) throw error;
             await showOfflineCopy(active, error);
             return;
           }
@@ -215,7 +229,7 @@ export function useDiary() {
     };
     const offline = () => {
       setOnline(false);
-      setNotice(offlineNotice);
+      setNotice(pendingSync.current ? pendingSyncNotice : offlineNotice);
     };
     const reconnect = () => void refresh();
     void refresh();
@@ -272,7 +286,31 @@ export function useDiary() {
     }
     await refresh();
   }
-  async function mutate<T>(path: string, method: string, body?: BodyInit) {
+  async function retrySync() {
+    const active = pendingSync.current;
+    if (!active) return;
+    try {
+      await task(async () => {
+        if (!same(active, pendingSync.current) || !same(active, current())) return;
+        try {
+          await load(active);
+          assertCurrent(active);
+          setOnline(true);
+        } catch (error) {
+          if (isAccessRejection(error)) throw error;
+          if (same(active, current())) await showOfflineCopy(active, error);
+        }
+      });
+    } catch (error) {
+      if (isAccessRejection(error)) await refresh(active);
+    }
+  }
+  async function mutate<T>(
+    path: string,
+    method: string,
+    body?: BodyInit,
+    apply?: (data: Snapshot, result: T) => Snapshot,
+  ) {
     const active = markerRef.current;
     if (!active || !online) throw new Error("Reconecte para continuar.");
     try {
@@ -295,7 +333,12 @@ export function useDiary() {
           throw error;
         });
         assertCurrent(active);
-        if (path !== "drafts") await load(active);
+        if (apply) {
+          pendingSync.current = active;
+          setData((previous) => previous && apply(previous, result));
+          // Keep the follow-up read serialized with the session without delaying confirmation.
+          void retrySync();
+        }
         return result;
       });
     } catch (error) {
@@ -303,5 +346,28 @@ export function useDiary() {
       throw error;
     }
   }
-  return { marker, data, busy, online, notice, refresh, login, logout, mutate };
+  function saveExpense(expense: Expense, editing: boolean) {
+    return mutate<Expense>(
+      editing ? "expenses/" + expense.id : "expenses",
+      editing ? "PUT" : "POST",
+      JSON.stringify(expense),
+      (previous, saved) => ({
+        ...previous,
+        expenses: [...previous.expenses.filter((row) => row.id !== saved.id), saved],
+        categories: previous.categories.includes(saved.category)
+          ? previous.categories
+          : [...previous.categories, saved.category],
+      }),
+    );
+  }
+  function deleteExpense(id: string) {
+    return mutate<void>("expenses/" + id, "DELETE", undefined, (previous) => ({
+      ...previous,
+      expenses: previous.expenses.filter((expense) => expense.id !== id),
+    }));
+  }
+  return {
+    marker, data, busy, online, notice, refresh, retrySync, login, logout, mutate, saveExpense, deleteExpense,
+    syncFailed: notice === pendingSyncNotice,
+  };
 }

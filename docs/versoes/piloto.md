@@ -18,6 +18,8 @@ na avaliação local. O uso da PWA nos dois celulares ainda precisa ser validado
   O roteiro de recuperação tem scripts de backup e restauração.
 - Limites públicos de login e consulta de sessão aplicados antes de acessar o PostgreSQL.
   Durante o limite de sessão, a PWA permite consultar a cópia válida da mesma sessão.
+- O Diário confirma criações, edições e exclusões aceitas pelo servidor mesmo se a consulta seguinte falhar.
+  Quando o histórico precisar sincronizar, **Tentar sincronizar** repete a consulta. [Card #12](https://github.com/eduardo-fcarvalho/budgeting-with-ai/issues/12)
 
 ## Validado
 

@@ -76,12 +76,14 @@ test.beforeAll(async () => {
       if (path === "/api/categories")
         return send([...new Set([...rows.values()].map((x) => x.category))]);
       if (path.startsWith("/api/expenses")) {
-        if (req.method === "DELETE") rows.delete(path.split("/").pop());
-        else {
-          const row = JSON.parse(body);
-          rows.set(row.id, row);
+        if (req.method === "DELETE") {
+          if (!rows.delete(path.split("/").pop())) return send({}, 404);
+          res.writeHead(204, { "Cache-Control": "no-store" });
+          return res.end();
         }
-        return send({});
+        const row = JSON.parse(body);
+        rows.set(row.id, row);
+        return send(row, req.method === "POST" ? 201 : 200);
       }
       return send({}, 404);
     }
@@ -372,6 +374,106 @@ test("rejeição de acesso oculta a cópia quando a revalidação retorna 429", 
   await expect(saved).toHaveCount(0);
   expect(await cachedHistoryCounts(page)).toEqual({ snapshots: 0, expenses: 0 });
 });
+
+test("rejeição de acesso na leitura após exclusão revoga o histórico", async ({ page }) => {
+  const { saved, expense } = await synchronizedDiary(page);
+  readFailures.set("/api/expenses", 503);
+  readFailures.set("/api/categories", 403);
+  await page.route(`${url}/api/expenses/${expense.id}`, async (route) => {
+    const response = await route.fetch();
+    expect(response.status()).toBe(204);
+    account = null;
+    await route.fulfill({ response });
+  });
+  await page.getByRole("button", { name: "Excluir", exact: true }).click();
+  await page.getByRole("button", { name: "Sim, excluir" }).click();
+  await expect(page.getByRole("heading", { name: "Entrar" })).toBeVisible();
+  await expect(saved).toHaveCount(0);
+  await expect.poll(() => cachedHistoryCounts(page)).toEqual({ snapshots: 0, expenses: 0 });
+});
+
+for (const operation of ["criação", "edição", "exclusão"]) {
+  test(`${operation} confirmada continua visível quando a leitura do histórico falha`, async ({ page }) => {
+    const { saved, expense } = await synchronizedDiary(page);
+    const expensesUrl = url + "/api/expenses";
+    const editedText = "Gasto alterado na resposta da API";
+    const formText = "Gasto preenchido no formulário";
+    const description = page.getByRole("heading", { name: editedText });
+    const writes = [];
+    let failRead = true;
+    const { promise: release, resolve: releaseRead } = Promise.withResolvers();
+    await page.route(`${expensesUrl}**`, async (route) => {
+      const method = route.request().method();
+      if (method === "GET") {
+        if (!failRead) return route.continue();
+        await release;
+        return route.fulfill({ status: 503 });
+      }
+      writes.push(method);
+      if (method === "DELETE") return route.continue();
+      const response = await route.fetch();
+      return route.fulfill({ response, json: { ...(await response.json()), description: editedText } });
+    });
+    const lastSync = page.getByText(/^Última sincronização/);
+    const originalSync = await lastSync.textContent();
+    await page.clock.setFixedTime(new Date(2026, 2, 15, 13));
+    try {
+      if (operation === "exclusão") {
+        await page.getByRole("button", { name: "Excluir", exact: true }).click();
+        await page.getByRole("button", { name: "Sim, excluir" }).click();
+        await expect(page.getByText("Gasto excluído.", { exact: true })).toBeVisible();
+        await expect(saved).toHaveCount(0);
+      } else {
+        if (operation === "criação") {
+          await page.getByRole("button", { name: "Novo gasto" }).click();
+          await page.getByRole("button", { name: "Preencher manualmente" }).click();
+        } else {
+          await page.getByRole("button", { name: "Editar", exact: true }).click();
+        }
+        const editor = page.getByRole("dialog");
+        await editor.getByLabel("Descrição").fill(formText);
+        await editor.getByLabel("Valor (R$)", { exact: true }).fill("8,50");
+        await editor.getByLabel("Categoria", { exact: true }).fill(expense.category);
+        const submit = operation === "criação" ? "Confirmar gasto" : "Salvar alterações";
+        await editor.getByRole("button", { name: submit }).click();
+        await expect(editor).toHaveCount(0);
+        await expect(description).toBeVisible();
+        await expect(page.getByText(operation === "criação" ? "Gasto confirmado." : "Alterações salvas.")).toBeVisible();
+      }
+    } finally {
+      releaseRead();
+    }
+    const warning = page.getByText("A sincronização do histórico está pendente.", { exact: false });
+    const retry = page.getByRole("button", { name: "Tentar sincronizar" });
+    await expect(warning).toBeVisible();
+    await expect(lastSync).toHaveText(originalSync);
+    const failedRetry = page.waitForResponse((response) => response.url() === expensesUrl && response.status() === 503);
+    await retry.click();
+    await failedRetry;
+    await expect(retry).toBeEnabled();
+    await expect(warning).toBeVisible();
+    if (operation === "exclusão") await expect(saved).toHaveCount(0);
+    else await expect(description).toBeVisible();
+
+    let sessionRequests = 0;
+    await page.route(url + "/api/session", (route) => {
+      sessionRequests++;
+      return route.fulfill({ status: 429, headers: authRateLimitHeaders });
+    });
+    failRead = false;
+    const retryAfterRecovery = operation === "exclusão"
+      ? page.getByRole("button", { name: "Atualizar" })
+      : retry;
+    await retryAfterRecovery.click();
+    await expect(warning).toHaveCount(0);
+    await expect(lastSync).not.toHaveText(originalSync);
+    await expect(page.getByRole("button", { name: "Novo gasto" })).toBeEnabled();
+    if (operation === "exclusão") await expect(saved).toHaveCount(0);
+    else await expect(page.getByRole("heading", { name: formText })).toBeVisible();
+    expect(sessionRequests).toBe(0);
+    expect(writes).toEqual([{ criação: "POST", edição: "PUT", exclusão: "DELETE" }[operation]]);
+  });
+}
 
 test("conflito de repetição mantém campos e cópia sem revalidar a sessão", async ({ page }) => {
   const { email } = await synchronizedDiary(page);
