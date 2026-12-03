@@ -56,7 +56,17 @@ if [ "$mode" = image ]; then
         local expected=$1 result
         shift
         result=$(curl --silent --show-error --max-time 5 --output /dev/null \
-            --write-out '%{http_code} %{size_download} %header{cache-control}' "$@" "$base_url/readyz")
+            --dump-header - --write-out '%{http_code} %{size_download}\n' "$@" "$base_url/readyz" |
+            awk '
+                /^HTTP\// { cache = ""; count = 0 }
+                tolower($0) ~ /^cache-control:/ {
+                    sub(/^[^:]+:[[:space:]]*/, "")
+                    sub(/[[:space:]]+$/, "")
+                    cache = $0
+                    count++
+                }
+                END { print $0, (count == 1 ? cache : "") }
+            ')
         if [ "$result" != "$expected 0 no-store" ]; then
             printf 'Prontidão esperada: %s, corpo vazio e no-store. Resposta: %s\n' "$expected" "$result" >&2
             return 1
@@ -64,11 +74,14 @@ if [ "$mode" = image ]; then
     }
 
     check_readyz 200
+    test "$(curl --head --silent --show-error --max-time 5 --output /dev/null \
+        --write-out '%{http_code}' "$base_url/readyz")" = 401
     app=$(compose ps -q app)
     started_at=$(docker inspect --format '{{.State.StartedAt}}' "$app")
     compose pause database
     database_paused=true
-    curl --fail --silent --show-error --max-time 5 --output /dev/null "$base_url/"
+    test "$(curl --silent --show-error --max-time 5 --output /dev/null \
+        --write-out '%{http_code}' "$base_url/")" = 200
     check_readyz 503
     compose unpause database
     database_paused=false
