@@ -8,11 +8,15 @@ esac
 cd "$(dirname "$0")/.."
 export POSTGRES_PASSWORD=ci-only OPENAI_API_KEY= COOKIE_SECURE=false
 override=$(mktemp)
+database_paused=false
 compose() {
     docker compose -p "budgeting-ci-$$" -f compose.yml -f "$override" "$@"
 }
 cleanup() {
     status=$?
+    if "$database_paused"; then
+        compose unpause database || status=1
+    fi
     compose down --volumes --remove-orphans --rmi local || {
         if [ "$status" -eq 0 ]; then status=1; fi
     }
@@ -48,6 +52,30 @@ insert into account (id, email, password_hash) values
 SQL
 
 if [ "$mode" = image ]; then
+    check_readyz() {
+        local expected=$1 result
+        shift
+        result=$(curl --silent --show-error --max-time 5 --output /dev/null \
+            --write-out '%{http_code} %{size_download} %header{cache-control}' "$@" "$base_url/readyz")
+        if [ "$result" != "$expected 0 no-store" ]; then
+            printf 'Prontidão esperada: %s, corpo vazio e no-store. Resposta: %s\n' "$expected" "$result" >&2
+            return 1
+        fi
+    }
+
+    check_readyz 200
+    app=$(compose ps -q app)
+    started_at=$(docker inspect --format '{{.State.StartedAt}}' "$app")
+    compose pause database
+    database_paused=true
+    curl --fail --silent --show-error --max-time 5 --output /dev/null "$base_url/"
+    check_readyz 503
+    compose unpause database
+    database_paused=false
+    check_readyz 200 --retry 15 --retry-delay 1 --retry-max-time 20
+    test "$(docker inspect --format '{{.State.StartedAt}}' "$app")" = "$started_at"
+    echo 'Prontidão validada com o PostgreSQL saudável, pausado e recuperado.'
+
     (cd frontend && BUDGETING_IMAGE_URL="$base_url" npm run test:browser -- image.spec.mjs)
     exit
 fi

@@ -51,9 +51,18 @@ flyctl config validate --strict
 flyctl deploy --ha=false --local-only --wait-timeout 5m
 flyctl machine list
 flyctl volumes list
+flyctl checks list
 ```
 
-O primeiro deploy cria o volume de 2 GB se necessário. Confirme uma máquina em `iad`, 512 MB e um volume ligado a ela. Abra o endereço HTTPS retornado pelo deploy. Para criar cada conta do piloto, execute o comando no terminal da máquina com o `flyctl`:
+O primeiro deploy cria o volume de 2 GB se necessário. Confirme uma máquina em `iad`, 512 MB e um volume ligado a ela. Confira em `flyctl checks list` se a checagem está passando. Use o endereço HTTPS retornado pelo deploy para confirmar `200`, corpo vazio e `Cache-Control: no-store`.
+
+```bash
+curl -i https://budgeting-eduardo-piloto.fly.dev/readyz
+```
+
+A aplicação responde à checagem com `200` quando o PostgreSQL está acessível e `503` quando está indisponível. As duas respostas têm corpo vazio e `Cache-Control: no-store`. Na máquina única do piloto, uma falha nessa checagem retira a máquina do roteamento até o PostgreSQL voltar a responder e a checagem passar. Durante a falha, o proxy pode responder pelo endereço público. Acompanhe o estado da checagem em `flyctl checks list`. [Health checks do Fly.io](https://docs.fly.io/reference/health-checks)
+
+Para criar cada conta do piloto, execute o comando no terminal da máquina com o `flyctl`:
 
 ```bash
 flyctl ssh console --pty -C 'gosu 10001:10001 /opt/java/openjdk/bin/java -Xmx64m -jar /app/app.jar --spring.main.web-application-type=none --budget.account=create'

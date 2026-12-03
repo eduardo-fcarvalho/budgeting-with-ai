@@ -78,7 +78,7 @@ independentes. [Cabeçalhos do Fly Proxy](https://docs.fly.io/networking/request
 | Guardrails | Regras dos hooks e proteção das migrações Flyway existentes na base do PR. |
 | API | Sessões e isolamento, cotas públicas de login e sessão, limites de gastos em centavos, repetição e rollback, contrato de voz com provedor simulado e reserva concorrente no PostgreSQL. |
 | PWA | Valores e períodos, edição e rascunhos, consulta offline e recuperação após falhas HTTP ou limite de sessão, logout e revogação de sessão na reconexão ou com falha na limpeza local. |
-| Imagem | Login, gasto e categoria pessoal persistidos, consulta offline e troca de conta no mesmo navegador com a aplicação empacotada. |
+| Imagem | Login, gasto e categoria pessoal persistidos, consulta offline e troca de conta no mesmo navegador com a aplicação empacotada. A checagem de prontidão acompanha a disponibilidade do PostgreSQL durante a pausa e a recuperação do banco. |
 | Recuperação sob demanda | Backup de dados fictícios, restauração em banco vazio, exclusão das sessões e teto de voz esgotado no mês UTC. |
 
 Os quatro checks de PR devem estar verdes antes do merge. A recuperação sob demanda
