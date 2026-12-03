@@ -286,6 +286,25 @@ export function useDiary() {
     }
     await refresh();
   }
+  async function retrySync() {
+    const active = pendingSync.current;
+    if (!active) return;
+    try {
+      await task(async () => {
+        if (!same(active, pendingSync.current) || !same(active, current())) return;
+        try {
+          await load(active);
+          assertCurrent(active);
+          setOnline(true);
+        } catch (error) {
+          if (isAccessRejection(error)) throw error;
+          if (same(active, current())) await showOfflineCopy(active, error);
+        }
+      });
+    } catch (error) {
+      if (isAccessRejection(error)) await refresh(active);
+    }
+  }
   async function mutate<T>(
     path: string,
     method: string,
@@ -318,17 +337,7 @@ export function useDiary() {
           pendingSync.current = active;
           setData((previous) => previous && apply(previous, result));
           // Keep the follow-up read serialized with the session without delaying confirmation.
-          void task(async () => {
-            if (!same(active, current())) return;
-            try {
-              await load(active);
-            } catch (error) {
-              if (isAccessRejection(error)) throw error;
-              if (same(active, current())) await showOfflineCopy(active, error);
-            }
-          }).catch((error: unknown) => {
-            if (isAccessRejection(error)) void refresh(active);
-          });
+          void retrySync();
         }
         return result;
       });
@@ -358,7 +367,7 @@ export function useDiary() {
     }));
   }
   return {
-    marker, data, busy, online, notice, refresh, login, logout, mutate, saveExpense, deleteExpense,
+    marker, data, busy, online, notice, refresh, retrySync, login, logout, mutate, saveExpense, deleteExpense,
     syncFailed: notice === pendingSyncNotice,
   };
 }

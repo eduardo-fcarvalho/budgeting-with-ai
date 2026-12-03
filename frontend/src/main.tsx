@@ -295,7 +295,7 @@ function Book({ diary }: { diary: Diary }) {
             <div className="notice">
               <div role="status">{diary.notice}</div>
               {diary.syncFailed && (
-                <button type="button" className="text" disabled={busy} onClick={() => void diary.refresh()}>
+                <button type="button" className="text" disabled={busy} onClick={() => void diary.retrySync()}>
                   Tentar sincronizar
                 </button>
               )}
@@ -406,12 +406,13 @@ function Book({ diary }: { diary: Diary }) {
 }
 
 function SyncStatus({ diary }: { diary: Diary }) {
+  const update = diary.syncFailed ? diary.retrySync : diary.refresh;
   return (
     <footer className="sync-status">
       <span>{diary.data
         ? "Última sincronização · " + new Date(diary.data.syncedAt).toLocaleString("pt-BR")
         : "Histórico ainda não sincronizado"}</span>
-      <button className="text" type="button" disabled={diary.busy} onClick={() => void diary.refresh()}>
+      <button className="text" type="button" disabled={diary.busy} onClick={() => void update()}>
         <Icon name="refresh" size={16} /> Atualizar
       </button>
     </footer>

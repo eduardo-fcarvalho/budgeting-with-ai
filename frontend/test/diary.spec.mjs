@@ -455,12 +455,22 @@ for (const operation of ["criação", "edição", "exclusão"]) {
     if (operation === "exclusão") await expect(saved).toHaveCount(0);
     else await expect(description).toBeVisible();
 
+    let sessionRequests = 0;
+    await page.route(url + "/api/session", (route) => {
+      sessionRequests++;
+      return route.fulfill({ status: 429, headers: authRateLimitHeaders });
+    });
     failRead = false;
-    await retry.click();
+    const retryAfterRecovery = operation === "exclusão"
+      ? page.getByRole("button", { name: "Atualizar" })
+      : retry;
+    await retryAfterRecovery.click();
     await expect(warning).toHaveCount(0);
     await expect(lastSync).not.toHaveText(originalSync);
+    await expect(page.getByRole("button", { name: "Novo gasto" })).toBeEnabled();
     if (operation === "exclusão") await expect(saved).toHaveCount(0);
     else await expect(page.getByRole("heading", { name: formText })).toBeVisible();
+    expect(sessionRequests).toBe(0);
     expect(writes).toEqual([{ criação: "POST", edição: "PUT", exclusão: "DELETE" }[operation]]);
   });
 }
