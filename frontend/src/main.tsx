@@ -3,6 +3,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from "re
 import { message } from "./api";
 import { AppShell, Brand, type Screen } from "./AppShell";
 import { Breakdown } from "./Breakdown";
+import { CategorySettings } from "./CategorySettings";
 import { localDate, periodBounds, periodRows, totals, type Expense, type Period } from "./domain";
 import { ExpenseEditor } from "./ExpenseEditor";
 import { ExpenseHistory } from "./ExpenseHistory";
@@ -369,6 +370,7 @@ function Book({ diary }: { diary: Diary }) {
           )}
           {screen === "settings" && (
             <div className="settings-card">
+              <CategorySettings diary={diary} />
               <section aria-labelledby="appearance-title">
                 <div>
                   <h2 id="appearance-title">Aparência</h2>
@@ -399,6 +401,11 @@ function Book({ diary }: { diary: Diary }) {
           expense={editor.expense}
           mode={editor.mode}
           done={finishEditing}
+          onManageCategories={() => {
+            restoreTo.current = null;
+            setEditor(null);
+            navigate("settings");
+          }}
         />
       )}
     </>

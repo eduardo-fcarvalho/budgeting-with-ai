@@ -13,6 +13,12 @@ test("aviso de excesso de solicitações preserva a mensagem do limite de voz", 
   assert.equal(voice.message, "O limite de voz foi atingido. Você pode digitar o gasto.");
 });
 
+test("códigos de categoria pessoal mapeiam mensagens específicas", () => {
+  assert.equal(new HttpError(409, "category-already-exists").message, "Essa categoria pessoal já existe.");
+  assert.equal(new HttpError(409, "category-in-use").message, "Não é possível excluir uma categoria pessoal que possui gastos.");
+  assert.equal(new HttpError(400, "category-not-found").message, "Selecione uma categoria pessoal cadastrada.");
+});
+
 test("valores em centavos sem arredondar centavos extras", () => {
   assert.equal(cents("42,90"), 4290);
   assert.equal(cents("0,01"), 1);

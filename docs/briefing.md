@@ -1,7 +1,8 @@
 # Piloto em dois celulares
 
-Cada pessoa entra com e-mail e senha no próprio quadro. Ela dita ou digita um gasto,
-revisa o rascunho e confirma. Uma categoria sugerida nasce junto com o gasto.
+Cada pessoa entra com e-mail e senha no próprio quadro e cria suas categorias
+pessoais manualmente antes de registrar gastos. Ela dita ou digita um gasto,
+revisa o rascunho escolhendo uma categoria pessoal existente e confirma.
 O histórico permite corrigir e excluir gastos, consultar por mês e somar por categoria.
 O histórico sincronizado fica disponível offline enquanto a pessoa continuar conectada
 naquele aparelho. O logout limpa a cópia local.

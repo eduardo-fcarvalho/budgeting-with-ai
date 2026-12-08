@@ -4,6 +4,7 @@ import { readFile } from "node:fs/promises";
 import { extname } from "node:path";
 
 const profiles = new Map();
+const accountCategories = new Map();
 const readFailures = new Map();
 const loginPassword = "somente-teste";
 const authRateLimitHeaders = {
@@ -48,6 +49,7 @@ test.beforeAll(async () => {
       if (path === "/api/login") {
         account = new URLSearchParams(body).get("username");
         if (!profiles.has(account)) profiles.set(account, new Map());
+        if (!accountCategories.has(account)) accountCategories.set(account, new Set());
         return send({});
       }
       if (path === "/api/logout") {
@@ -60,6 +62,11 @@ test.beforeAll(async () => {
         return send({}, 409);
       }
       const rows = profiles.get(account);
+      let categories = accountCategories.get(account);
+      if (!categories) {
+        categories = new Set();
+        accountCategories.set(account, categories);
+      }
       if (path === "/api/drafts") {
         const start = bytes.indexOf("RIFF");
         if (start < 0 || bytes.readUInt32LE(start + 24) !== 16000)
@@ -73,8 +80,31 @@ test.beforeAll(async () => {
       }
       if (path === "/api/expenses" && req.method === "GET")
         return send([...rows.values()]);
-      if (path === "/api/categories")
-        return send([...new Set([...rows.values()].map((x) => x.category))]);
+      if (path === "/api/categories" && req.method === "GET")
+        return send([...categories].sort((a, b) => a.localeCompare(b, "pt-BR")));
+      if (path === "/api/categories" && req.method === "POST") {
+        const parsed = body ? JSON.parse(body) : {};
+        const name = typeof parsed?.name === "string" ? parsed.name.trim() : "";
+        if (!name || name.length > 80) return send({}, 400);
+        const normalized = name.toLocaleLowerCase("pt-BR");
+        if ([...categories].some((existing) => existing.toLocaleLowerCase("pt-BR") === normalized)) {
+          res.setHeader("X-Budgeting-Error", "category-already-exists");
+          return send({}, 409);
+        }
+        categories.add(name);
+        return send({ name }, 201);
+      }
+      if (path.startsWith("/api/categories/") && req.method === "DELETE") {
+        const name = decodeURIComponent(path.slice("/api/categories/".length));
+        if (!categories.has(name)) return send({}, 404);
+        if ([...rows.values()].some((row) => row.category === name)) {
+          res.setHeader("X-Budgeting-Error", "category-in-use");
+          return send({}, 409);
+        }
+        categories.delete(name);
+        res.writeHead(204, { "Cache-Control": "no-store" });
+        return res.end();
+      }
       if (path.startsWith("/api/expenses")) {
         if (req.method === "DELETE") {
           if (!rows.delete(path.split("/").pop())) return send({}, 404);
@@ -82,6 +112,10 @@ test.beforeAll(async () => {
           return res.end();
         }
         const row = JSON.parse(body);
+        if (!categories.has(row.category)) {
+          res.setHeader("X-Budgeting-Error", "category-not-found");
+          return send({}, 400);
+        }
         rows.set(row.id, row);
         return send(row, req.method === "POST" ? 201 : 200);
       }
@@ -157,7 +191,7 @@ async function cachedHistoryCounts(page) {
   });
 }
 
-async function synchronizedDiary(page) {
+async function synchronizedDiary(page, extraCategories = []) {
   account = null;
   const email = "historico@example.test";
   const expense = {
@@ -165,6 +199,7 @@ async function synchronizedDiary(page) {
     amount: 850, category: "Transporte",
   };
   profiles.set(email, new Map([[expense.id, expense]]));
+  accountCategories.set(email, new Set([expense.category, ...extraCategories]));
   await page.clock.setFixedTime(new Date(2026, 2, 15, 12));
   await page.goto(url);
   await login(page, email);
@@ -298,6 +333,7 @@ test("primeira leitura indisponível após troca de conta não reapresenta a có
   const nextExpense = { ...expense, description: "Gasto fictício da outra conta" };
   const otherAccount = "outra-conta@example.test";
   profiles.set(otherAccount, new Map([[nextExpense.id, nextExpense]]));
+  accountCategories.set(otherAccount, new Set([nextExpense.category]));
   readFailures.set("/api/expenses", 503);
   account = otherAccount;
 
@@ -433,7 +469,7 @@ for (const operation of ["criação", "edição", "exclusão"]) {
         const editor = page.getByRole("dialog");
         await editor.getByLabel("Descrição").fill(formText);
         await editor.getByLabel("Valor (R$)", { exact: true }).fill("8,50");
-        await editor.getByLabel("Categoria", { exact: true }).fill(expense.category);
+        await editor.getByLabel("Categoria", { exact: true }).selectOption(expense.category);
         const submit = operation === "criação" ? "Confirmar gasto" : "Salvar alterações";
         await editor.getByRole("button", { name: submit }).click();
         await expect(editor).toHaveCount(0);
@@ -476,7 +512,7 @@ for (const operation of ["criação", "edição", "exclusão"]) {
 }
 
 test("conflito de repetição mantém campos e cópia sem revalidar a sessão", async ({ page }) => {
-  const { email } = await synchronizedDiary(page);
+  const { email } = await synchronizedDiary(page, ["Casa"]);
   const requests = [];
   await page.route(url + "/api/expenses", async (route) => {
     if (route.request().method() !== "POST") return route.continue();
@@ -503,7 +539,7 @@ test("conflito de repetição mantém campos e cópia sem revalidar a sessão", 
   await description.fill("Primeiro envio fictício");
   await price.fill("21,90");
   await date.fill("2026-03-12");
-  await category.fill("Casa");
+  await category.selectOption("Casa");
   await save.click();
   await expect(alert).toContainText("Sem resposta do servidor");
   expect(profiles.get(email).get(requests[0].id)).toEqual(requests[0]);
@@ -537,6 +573,7 @@ test("consulta offline e logout eliminam o histórico em todas as abas", async (
   page,
   context,
 }) => {
+  accountCategories.set("a@example.test", new Set(["Restaurantes"]));
   await page.goto(url);
   await login(page, "a@example.test");
   const add = page.getByRole("button", { name: "Novo gasto" });
@@ -549,7 +586,7 @@ test("consulta offline e logout eliminam o histórico em todas as abas", async (
   await expect(page.getByLabel("Valor (R$)", { exact: true })).toBeFocused();
   await page.getByLabel("Descrição").fill("Almoço de teste");
   await page.getByLabel("Valor (R$)", { exact: true }).fill("42,90");
-  await page.getByLabel("Categoria", { exact: true }).fill("Restaurantes");
+  await page.getByLabel("Categoria", { exact: true }).selectOption("Restaurantes");
   await page.getByRole("button", { name: "Confirmar gasto" }).click();
   await expect(
     page.getByRole("heading", { name: "Almoço de teste" }),
@@ -606,6 +643,7 @@ test("sair revoga a sessão mesmo quando a cópia offline não pode ser apagada"
   const email = "falha-de-limpeza@example.test";
   const expense = { id: "sair", date: "2026-03-15", description: "Gasto fictício de saída", amount: 850, category: "Transporte" };
   profiles.set(email, new Map([[expense.id, expense]]));
+  accountCategories.set(email, new Set([expense.category]));
   await page.clock.setFixedTime(new Date(2026, 2, 15, 12));
   await page.addInitScript(() => {
     const remove = IDBObjectStore.prototype.delete;
@@ -654,6 +692,7 @@ test("sessão revogada enquanto offline elimina a cópia ao reconectar", async (
   const email = "sessao-revogada@example.test";
   const expense = { id: "revogado", date: "2026-03-15", description: "Passagem fictícia", amount: 850, category: "Transporte" };
   profiles.set(email, new Map([[expense.id, expense]]));
+  accountCategories.set(email, new Set([expense.category]));
   await page.clock.setFixedTime(new Date(2026, 2, 15, 12));
   await page.goto(url);
   await login(page, email);
@@ -681,6 +720,7 @@ test("voz abre rascunho editável e descartar mantém o histórico intacto", asy
   context,
 }) => {
   account = null;
+  accountCategories.set("voz@example.test", new Set(["Café"]));
   await context.grantPermissions(["microphone"], { origin: url });
   await page.goto(url);
   await login(page, "voz@example.test");
@@ -797,6 +837,7 @@ test("totais por categoria acompanham o período e filtram o histórico", async 
     return [id, { id, date, description, amount, category }];
   });
   profiles.set("periodo@example.test", new Map(rows));
+  accountCategories.set("periodo@example.test", new Set(["Alimentação", "Transporte", "Mercado"]));
   await page.clock.setFixedTime(new Date(2026, 2, 15, 12));
   await page.goto(url);
   await login(page, "periodo@example.test");
@@ -938,6 +979,7 @@ test("navegação responsiva, foco do editor e movimento reduzido", async ({ pag
     const id = String(index);
     return [id, { id, category, date, amount: 1500 + index, description: `Gasto de ${category}` }];
   })));
+  accountCategories.set(email, new Set(names));
   await page.clock.setFixedTime(new Date(2026, 2, 15, 12));
   await page.emulateMedia({ reducedMotion: "reduce" });
   await page.goto(url);
@@ -1002,6 +1044,7 @@ test("exclusão mantém confirmação e não remove se cancelada", async ({ page
   const email = "exclusao@example.test";
   const expense = { id: "excluir", category: "Casa", date: "2026-03-15", amount: 1500, description: "Gasto a excluir" };
   profiles.set(email, new Map([[expense.id, expense]]));
+  accountCategories.set(email, new Set([expense.category]));
   await page.clock.setFixedTime(new Date(2026, 2, 15, 12));
   await page.goto(url);
   await login(page, email);
@@ -1020,6 +1063,7 @@ test("exclusão mantém confirmação e não remove se cancelada", async ({ page
 test("limite de voz gera um rascunho que só é salvo ao confirmar", async ({ page, context }) => {
   account = null;
   const email = "voz-limite@example.test";
+  accountCategories.set(email, new Set(["Café"]));
   await context.grantPermissions(["microphone"], { origin: url });
   await page.clock.install({ time: new Date(2026, 2, 15, 12) });
   await page.goto(url);
@@ -1050,6 +1094,7 @@ test("limite de voz gera um rascunho que só é salvo ao confirmar", async ({ pa
 test("protege o preenchimento ao fechar e aceita moeda copiada", async ({ page }) => {
   account = null;
   const email = "preenchimento@example.test";
+  accountCategories.set(email, new Set(["Casa"]));
   await page.goto(url);
   await login(page, email);
   const add = page.getByRole("button", { name: "Novo gasto" });
@@ -1061,7 +1106,7 @@ test("protege o preenchimento ao fechar e aceita moeda copiada", async ({ page }
   const price = editor.getByLabel("Valor (R$)", { exact: true });
   await description.fill("Gasto fictício");
   await price.fill("R$\u00a01.234,56");
-  await editor.getByLabel("Categoria", { exact: true }).fill("Casa");
+  await editor.getByLabel("Categoria", { exact: true }).selectOption("Casa");
 
   await page.keyboard.press("Escape");
   const confirm = page.getByRole("dialog", { name: "Descartar preenchimento?" });
@@ -1085,7 +1130,7 @@ test("protege o preenchimento ao fechar e aceita moeda copiada", async ({ page }
   await expect(price).toHaveValue("");
   await price.fill("R$\u00a01.234,56");
   await description.fill("Gasto fictício");
-  await editor.getByLabel("Categoria", { exact: true }).fill("Casa");
+  await editor.getByLabel("Categoria", { exact: true }).selectOption("Casa");
   await editor.getByRole("button", { name: "Confirmar gasto" }).click();
   await expect(page.getByRole("heading", { name: "Gasto fictício" })).toBeVisible();
   expect([...profiles.get(email).values()][0].amount).toBe(123456);
@@ -1094,6 +1139,7 @@ test("protege o preenchimento ao fechar e aceita moeda copiada", async ({ page }
 test("o rascunho de voz só substitui o preenchimento se escolhido", async ({ page, context }) => {
   account = null;
   const email = "substituicao@example.test";
+  accountCategories.set(email, new Set(["Café"]));
   await page.setViewportSize({ width: 320, height: 700 });
   await context.grantPermissions(["microphone"], { origin: url });
   await page.goto(url);
@@ -1162,6 +1208,7 @@ test("compara o mês corrente por dias equivalentes e ignora meses futuros", asy
   profiles.set(email, new Map(fixtures.map(([date, amount]) => [
     date, { id: date, date, description: "Gasto de teste", amount, category: "Casa" },
   ])));
+  accountCategories.set(email, new Set(["Casa"]));
   await page.clock.setFixedTime(new Date(2026, 2, 30, 12));
   await page.goto(url);
   await login(page, email);
@@ -1181,6 +1228,7 @@ test("busca no histórico ignora acentos e mantém o texto original", async ({ p
     ["1", { id: "1", date: "2026-03-15", description: "Passagem de ônibus", amount: 600, category: "Transporte" }],
     ["2", { id: "2", date: "2026-03-15", description: "Encomenda", amount: 2000, category: "Decoração" }],
   ]));
+  accountCategories.set(email, new Set(["Transporte", "Decoração"]));
   await page.clock.setFixedTime(new Date(2026, 2, 15, 12));
   await page.goto(url + "/#historico");
   await login(page, email);
@@ -1198,6 +1246,7 @@ test("busca no histórico ignora acentos e mantém o texto original", async ({ p
 test("o primeiro gasto pode ser preenchido direto no Início", async ({ page }) => {
   account = null;
   const email = "primeiro-gasto@example.test";
+  accountCategories.set(email, new Set(["Casa"]));
   await page.clock.setFixedTime(new Date(2026, 2, 15, 12));
   await page.goto(url);
   await login(page, email);
@@ -1210,7 +1259,7 @@ test("o primeiro gasto pode ser preenchido direto no Início", async ({ page }) 
   await price.fill("15,00");
   await editor.getByLabel("Descrição").fill("Gasto fictício do mês passado");
   await editor.getByLabel("Data", { exact: true }).fill("2026-02-28");
-  await editor.getByLabel("Categoria", { exact: true }).fill("Casa");
+  await editor.getByLabel("Categoria", { exact: true }).selectOption("Casa");
   await editor.getByRole("button", { name: "Confirmar gasto" }).click();
   await expect(page.getByText("Gasto confirmado para 28 de fevereiro de 2026.")).toBeVisible();
   await expect(manual).toHaveCount(0);
@@ -1226,7 +1275,7 @@ test("o primeiro gasto pode ser preenchido direto no Início", async ({ page }) 
     .getByRole("button", { name: "Preencher manualmente" }).click();
   await price.fill("18,00");
   await editor.getByLabel("Descrição").fill("Gasto fictício de outro dia");
-  await editor.getByLabel("Categoria", { exact: true }).fill("Casa");
+  await editor.getByLabel("Categoria", { exact: true }).selectOption("Casa");
   await editor.getByRole("button", { name: "Confirmar gasto" }).click();
   await page.getByRole("button", { name: "Ver no Histórico" }).click();
   await expect(search).toHaveValue("");
@@ -1236,6 +1285,7 @@ test("o primeiro gasto pode ser preenchido direto no Início", async ({ page }) 
 test("falha temporária no salvamento mantém campos e devolve o foco à tentativa", async ({ page }) => {
   account = null;
   const email = "repetir-salvamento@example.test";
+  accountCategories.set(email, new Set(["Casa"]));
   const requests = [];
   await page.route(url + "/api/expenses", async (route) => {
     if (route.request().method() !== "POST") return route.continue();
@@ -1250,7 +1300,7 @@ test("falha temporária no salvamento mantém campos e devolve o foco à tentati
   const price = editor.getByLabel("Valor (R$)", { exact: true });
   await price.fill("21,90");
   await editor.getByLabel("Descrição").fill("Gasto fictício");
-  await editor.getByLabel("Categoria", { exact: true }).fill("Casa");
+  await editor.getByLabel("Categoria", { exact: true }).selectOption("Casa");
   const save = editor.getByRole("button", { name: /Confirmar gasto|Tentar novamente/ });
   await save.click();
 
@@ -1266,4 +1316,154 @@ test("falha temporária no salvamento mantém campos e devolve o foco à tentati
   expect(requests).toHaveLength(2);
   expect(requests[1]).toEqual(requests[0]);
   expect(profiles.get(email).size).toBe(1);
+});
+
+test("gerenciar categorias pessoais em Ajustes trata 409 sem derrubar a sessão e respeita offline", async ({ page, context }) => {
+  account = null;
+  const email = "categorias-ajustes@example.test";
+  const expense = {
+    id: "cat-1",
+    date: "2026-03-15",
+    description: "Bilhete único",
+    amount: 500,
+    category: "Transporte",
+  };
+  profiles.set(email, new Map([[expense.id, expense]]));
+  accountCategories.set(email, new Set(["Transporte"]));
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.clock.setFixedTime(new Date(2026, 2, 15, 12));
+  await page.goto(url);
+  await login(page, email);
+
+  await page.getByRole("button", { name: "Ajustes" }).click();
+  await expect(page).toHaveURL(/#ajustes$/);
+  const section = page.getByRole("region", { name: "Categorias pessoais" });
+  await expect(section).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
+
+  const input = section.getByLabel("Nova categoria");
+  const addButton = section.getByRole("button", { name: "Adicionar categoria" });
+  await expect(input).toHaveAttribute("maxlength", "80");
+
+  await section.getByRole("button", { name: "Excluir categoria Transporte" }).click();
+  const alert = section.getByRole("alert");
+  await expect(alert).toHaveText("Não é possível excluir uma categoria pessoal que possui gastos.");
+  await expect(page.getByRole("heading", { name: "Ajustes" })).toBeVisible();
+  await expect(section.getByRole("button", { name: "Excluir categoria Transporte" })).toBeVisible();
+
+  await input.fill("Mercado");
+  await addButton.click();
+  await expect(alert).toHaveCount(0);
+  await expect(input).toHaveValue("");
+  const listItems = await section.getByRole("listitem").allTextContents();
+  expect(listItems).toEqual(["Mercado", "Transporte"]);
+
+  await input.fill("mercado");
+  await addButton.click();
+  await expect(alert).toHaveText("Essa categoria pessoal já existe.");
+  await expect(page.getByRole("heading", { name: "Ajustes" })).toBeVisible();
+
+  await section.getByRole("button", { name: "Excluir categoria Mercado" }).click();
+  await expect(alert).toHaveCount(0);
+  await expect(section.getByRole("button", { name: "Excluir categoria Mercado" })).toHaveCount(0);
+  expect(await section.getByRole("listitem").allTextContents()).toEqual(["Transporte"]);
+
+  await context.setOffline(true);
+  await expect(input).toBeDisabled();
+  await expect(addButton).toBeDisabled();
+  await expect(section.getByRole("button", { name: "Excluir categoria Transporte" })).toBeDisabled();
+  await context.setOffline(false);
+  await expect(input).toBeEnabled();
+  await expect(addButton).toBeEnabled();
+
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.emulateMedia({ colorScheme: "dark" });
+  await expect(page.locator("html")).toHaveCSS("color-scheme", "dark");
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(1280);
+  await expect(section).toBeVisible();
+});
+
+test("editor exige categoria cadastrada, orienta quando vazio e trata rascunho de voz sem categoria", async ({ page, context }) => {
+  account = null;
+  const email = "categorias-editor@example.test";
+  await context.grantPermissions(["microphone"], { origin: url });
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.clock.setFixedTime(new Date(2026, 2, 15, 12));
+  await page.goto(url);
+  await login(page, email);
+
+  await page.getByRole("main").getByRole("button", { name: "Preencher manualmente" }).click();
+  const editor = page.getByRole("dialog", { name: "Novo gasto" });
+  const select = editor.getByLabel("Categoria", { exact: true });
+  await expect(select).toBeDisabled();
+  await expect(editor.getByText("Cadastre uma categoria pessoal antes de registrar gastos.")).toBeVisible();
+  await editor.getByRole("button", { name: "Gerenciar categorias" }).click();
+  await expect(editor).toHaveCount(0);
+  await expect(page).toHaveURL(/#ajustes$/);
+  await expect(page.getByRole("main")).toBeFocused();
+
+  const settings = page.getByRole("region", { name: "Categorias pessoais" });
+  await settings.getByLabel("Nova categoria").fill("Alimentação");
+  await settings.getByRole("button", { name: "Adicionar categoria" }).click();
+  await expect(settings.getByText("Alimentação", { exact: true })).toBeVisible();
+  await settings.getByLabel("Nova categoria").fill("Lazer");
+  await settings.getByRole("button", { name: "Adicionar categoria" }).click();
+  await expect(settings.getByText("Lazer", { exact: true })).toBeVisible();
+
+  await page.getByRole("button", { name: "Novo gasto" }).click();
+  await page.getByRole("dialog", { name: "Novo gasto" })
+    .getByRole("button", { name: "Preencher manualmente" }).click();
+  await expect(editor.getByRole("button", { name: "Gerenciar categorias" })).toHaveCount(0);
+  await expect(select).toBeEnabled();
+  const lazerChip = editor.getByRole("group", { name: "Categorias pessoais" }).getByRole("button", { name: "Lazer" });
+  await lazerChip.click();
+  await expect(lazerChip).toHaveAttribute("aria-pressed", "true");
+  await expect(select).toHaveValue("Lazer");
+  await editor.getByLabel("Valor (R$)", { exact: true }).fill("35,00");
+  await editor.getByLabel("Descrição").fill("Cinema de sábado");
+  await editor.getByRole("button", { name: "Confirmar gasto" }).click();
+  await expect(editor).toHaveCount(0);
+  await page.getByRole("button", { name: "Início" }).click();
+  await expect(page.getByRole("heading", { name: "Cinema de sábado" })).toBeVisible();
+
+  let draftPayload = { description: "Café coado", amount: 1200, date: "2026-03-15", category: null };
+  await page.route(url + "/api/drafts", (route) => route.fulfill({ json: draftPayload }));
+  await page.getByRole("button", { name: "Registrar por voz" }).click();
+  await page.getByRole("button", { name: "Gravar gasto" }).click();
+  const stop = page.getByRole("button", { name: "Parar e interpretar" });
+  await expect(stop).toBeEnabled();
+  await page.waitForTimeout(450);
+  await stop.click();
+
+  const review = page.getByRole("dialog", { name: "Revisar rascunho" });
+  const reviewSelect = review.getByLabel("Categoria", { exact: true });
+  await expect(reviewSelect).toHaveValue("");
+  await expect(review.getByText("Selecione uma categoria pessoal para confirmar este rascunho.")).toBeVisible();
+  await review.getByRole("button", { name: "Confirmar gasto" }).click();
+  await expect(reviewSelect).toHaveAttribute("aria-invalid", "true");
+  await reviewSelect.selectOption("Alimentação");
+  await review.getByRole("button", { name: "Confirmar gasto" }).click();
+  await expect(review).toHaveCount(0);
+  await expect(page.getByRole("heading", { name: "Café coado" })).toBeVisible();
+
+  draftPayload = { description: "Livro técnico", amount: 5500, date: "2026-03-15", category: "Educação" };
+  await page.getByRole("button", { name: "Registrar por voz" }).click();
+  await page.getByRole("button", { name: "Gravar gasto" }).click();
+  await expect(stop).toBeEnabled();
+  await page.waitForTimeout(450);
+  await stop.click();
+
+  await expect(reviewSelect).toHaveValue("");
+  await expect(review.getByText("Selecione uma categoria pessoal para confirmar este rascunho.")).toBeVisible();
+  await page.route(url + "/api/expenses", (route) => route.fulfill({
+    status: 400,
+    json: {},
+    headers: { "X-Budgeting-Error": "category-not-found" },
+  }), { times: 1 });
+  await reviewSelect.selectOption("Lazer");
+  await review.getByRole("button", { name: "Confirmar gasto" }).click();
+  await expect(review.getByRole("alert")).toHaveText("Selecione uma categoria pessoal cadastrada.");
+  await review.getByRole("button", { name: "Confirmar gasto" }).click();
+  await expect(review).toHaveCount(0);
+  await expect(page.getByRole("heading", { name: "Livro técnico" })).toBeVisible();
 });
