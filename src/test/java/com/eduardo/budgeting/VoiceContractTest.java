@@ -24,15 +24,16 @@ import tools.jackson.databind.ObjectMapper;
 import static org.assertj.core.api.Assertions.*;
 
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties = {
-        "OPENAI_API_KEY=local-contract-test", "VOICE_PATH=transcription", "server.servlet.session.cookie.secure=false"
+        "GEMINI_API_KEY=local-contract-test", "VOICE_PATH=transcription", "server.servlet.session.cookie.secure=false"
 })
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 @DirtiesContext
 class VoiceContractTest {
     private static final String SCHEMA = "voice_test_" + UUID.randomUUID().toString().replace("-", "");
     private static HttpServer server;
-    private static final List<String> requests = new CopyOnWriteArrayList<>();
+    private static final List<RecordedRequest> requests = new CopyOnWriteArrayList<>();
     private static final AtomicBoolean failExtraction = new AtomicBoolean();
+    private static final AtomicBoolean omitUsage = new AtomicBoolean();
     @LocalServerPort int port;
     @Autowired JdbcClient db;
     @Autowired PasswordEncoder encoder;
@@ -40,29 +41,34 @@ class VoiceContractTest {
     @Autowired Voice voice;
     @Autowired VoiceBudget budget;
 
+    record RecordedRequest(String path, String body) {}
+
     @DynamicPropertySource static void provider(DynamicPropertyRegistry registry) throws IOException {
         registry.add("spring.datasource.hikari.schema", () -> SCHEMA);
         registry.add("spring.flyway.schemas", () -> SCHEMA);
         registry.add("spring.flyway.default-schema", () -> SCHEMA);
-        server=HttpServer.create(new InetSocketAddress("127.0.0.1",0),0);
-        server.createContext("/v1/", exchange -> {
-            String body=new String(exchange.getRequestBody().readAllBytes(),StandardCharsets.ISO_8859_1);
-            requests.add(body);
-            boolean transcription = exchange.getRequestURI().getPath().endsWith("transcriptions");
+        server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/v1beta/", exchange -> {
+            String path = exchange.getRequestURI().getPath();
+            String body = new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
+            requests.add(new RecordedRequest(path, body));
+            boolean transcription = path.contains("gemini-3.5-transcribe");
             boolean failure = !transcription && failExtraction.get();
-            String response = failure ? "{}" : transcription ?
-                    "{\"text\":\"Ontem paguei 42,90 no restaurante\"}" : """
-                    {"id":"chat-test","model":"fixture","created":1,"object":"chat.completion",
-                    "choices":[{"index":0,"finish_reason":"stop","message":{"role":"assistant","content":"{\\"amount\\":4290,\\"category\\":\\"Restaurantes\\",\\"date\\":\\"2026-11-22\\",\\"description\\":\\"Almoço\\"}"}}],
-                    "usage":{"prompt_tokens":100,"completion_tokens":50,"total_tokens":150}}
-                    """;
-            byte[] bytes=response.getBytes(StandardCharsets.UTF_8);
-            exchange.getResponseHeaders().set("Content-Type","application/json");
+            String usageJson = omitUsage.get() ? "" : transcription
+                    ? ",\"usageMetadata\":{\"promptTokenCount\":1000,\"candidatesTokenCount\":20,\"totalTokenCount\":1020}"
+                    : ",\"usageMetadata\":{\"promptTokenCount\":100,\"candidatesTokenCount\":50,\"totalTokenCount\":150}";
+            String response = failure ? "{\"error\":{\"code\":502,\"message\":\"upstream failure\"}}" : transcription
+                    ? "{\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"Ontem paguei 42,90 no restaurante\"}]},\"finishReason\":\"STOP\"}],\"modelVersion\":\"gemini-3.5-transcribe\"" + usageJson + "}"
+                    : "{\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"{\\\"amount\\\":4290,\\\"category\\\":\\\"Restaurantes\\\",\\\"date\\\":\\\"2026-11-22\\\",\\\"description\\\":\\\"Almoço\\\"}\"}]},\"finishReason\":\"STOP\"}],\"modelVersion\":\"gemini-3.5-flash-lite\"" + usageJson + "}";
+            byte[] bytes = response.getBytes(StandardCharsets.UTF_8);
+            exchange.getResponseHeaders().set("Content-Type", "application/json");
             exchange.sendResponseHeaders(failure ? 502 : 200, bytes.length);
-            try(var stream=exchange.getResponseBody()){stream.write(bytes);}
+            try (var stream = exchange.getResponseBody()) {
+                stream.write(bytes);
+            }
         });
         server.start();
-        registry.add("budget.voice.base-url",()->"http://127.0.0.1:"+server.getAddress().getPort()+"/v1");
+        registry.add("budget.voice.base-url", () -> "http://127.0.0.1:" + server.getAddress().getPort());
     }
 
     @AfterAll void cleanUp() {
@@ -76,6 +82,7 @@ class VoiceContractTest {
     @BeforeEach void resetProvider() {
         requests.clear();
         failExtraction.set(false);
+        omitUsage.set(false);
     }
 
     @AfterEach void clearBudget() {
@@ -83,34 +90,85 @@ class VoiceContractTest {
     }
 
     private static byte[] wav() {
-        var audio=ByteBuffer.allocate(32044).order(ByteOrder.LITTLE_ENDIAN);
+        var audio = ByteBuffer.allocate(32044).order(ByteOrder.LITTLE_ENDIAN);
         audio.put("RIFF".getBytes()).putInt(32036).put("WAVEfmt ".getBytes()).putInt(16)
-                .putShort((short)1).putShort((short)1).putInt(16000).putInt(32000)
-                .putShort((short)2).putShort((short)16).put("data".getBytes()).putInt(32000);
+                .putShort((short) 1).putShort((short) 1).putInt(16000).putInt(32000)
+                .putShort((short) 2).putShort((short) 16).put("data".getBytes()).putInt(32000);
         return audio.array();
     }
 
-    @Test void modelsReceiveSameWavAndOnlyReturnDraft() {
-        for (var path:Voice.Path.values()) {
-            var result=voice.interpret(wav(),LocalDate.of(2026,11,23), List.of("Restaurantes"),path);
-            assertThat(result.draft().amount()).isEqualTo(4290);
-            assertThat(result.microUsd()).isPositive().isLessThan(5000);
-        }
-        assertThat(requests.size()).isEqualTo(3);
-        assertRequest(0, "transcrição de WAV", "gpt-transcribe", "gasto.wav", "RIFF");
-        assertRequest(1, "extração a partir da transcrição", "gpt-6-luna", "42,90");
-        assertRequest(2, "extração com áudio direto", "gpt-audio-1.5", "input_audio");
-    }
+    @Test void modelsReceiveSameWavAndOnlyReturnDraft() throws Exception {
+        byte[] audio = wav();
+        String base64Audio = Base64.getEncoder().encodeToString(audio);
 
-    private static void assertRequest(int index, String label, String... expected) {
-        assertThat(Arrays.stream(expected).allMatch(requests.get(index)::contains)).as(label).isTrue();
+        var transcriptionResult = voice.interpret(audio, LocalDate.of(2026, 11, 23), List.of("Restaurantes"), Voice.Path.transcription);
+        assertThat(transcriptionResult.draft().amount()).isEqualTo(4290);
+        assertThat(transcriptionResult.microUsd()).isEqualTo(4075);
+
+        var directResult = voice.interpret(audio, LocalDate.of(2026, 11, 23), List.of("Restaurantes"), Voice.Path.direct);
+        assertThat(directResult.draft().amount()).isEqualTo(4290);
+        assertThat(directResult.microUsd()).isEqualTo(155);
+
+        assertThat(requests).hasSize(3);
+
+        var transcribeReq = requests.get(0);
+        assertThat(transcribeReq.path()).contains("/models/gemini-3.5-transcribe:generateContent");
+        var transcribeJson = json.readTree(transcribeReq.body());
+        var transcribeInline = transcribeJson.at("/contents/0/parts/0/inlineData");
+        assertThat(transcribeInline.get("mimeType").asString()).isEqualTo("audio/wav");
+        assertThat(transcribeInline.get("data").asString()).isEqualTo(base64Audio);
+        assertThat(transcribeReq.body()).contains("pt-BR");
+        assertThat(transcribeJson.at("/generationConfig/maxOutputTokens").asInt()).isEqualTo(512);
+
+        var extractReq = requests.get(1);
+        assertThat(extractReq.path()).contains("/models/gemini-3.5-flash-lite:generateContent");
+        var extractJson = json.readTree(extractReq.body());
+        assertThat(extractReq.body()).contains("42,90");
+        assertThat(extractJson.at("/generationConfig/responseMimeType").asString()).isEqualTo("application/json");
+        assertThat(extractJson.at("/generationConfig/maxOutputTokens").asInt()).isEqualTo(512);
+        assertThat(extractJson.at("/generationConfig/thinkingConfig/thinkingBudget").asInt()).isZero();
+        var extractSchema = extractJson.at("/generationConfig/responseJsonSchema/properties");
+        assertThat(extractSchema.has("description")).isTrue();
+        assertThat(extractSchema.has("amount")).isTrue();
+        assertThat(extractSchema.has("date")).isTrue();
+        assertThat(extractSchema.has("category")).isTrue();
+
+        var directReq = requests.get(2);
+        assertThat(directReq.path()).contains("/models/gemini-3.5-flash-lite:generateContent");
+        var directJson = json.readTree(directReq.body());
+        var directInline = directJson.at("/contents/0/parts/1/inlineData");
+        assertThat(directInline.get("mimeType").asString()).isEqualTo("audio/wav");
+        assertThat(directInline.get("data").asString()).isEqualTo(base64Audio);
+        assertThat(directJson.at("/generationConfig/responseMimeType").asString()).isEqualTo("application/json");
+        assertThat(directJson.at("/generationConfig/maxOutputTokens").asInt()).isEqualTo(512);
+        assertThat(directJson.at("/generationConfig/thinkingConfig/thinkingBudget").asInt()).isZero();
+        var directSchema = directJson.at("/generationConfig/responseJsonSchema/properties");
+        assertThat(directSchema.has("description")).isTrue();
+        assertThat(directSchema.has("amount")).isTrue();
+        assertThat(directSchema.has("date")).isTrue();
+        assertThat(directSchema.has("category")).isTrue();
     }
 
     @Test void spendingCapBlocksNextReservationAndRefundsUnusedBalance() {
-        var month=budget.reserve(4900000);
-        assertThatThrownBy(()->budget.reserve(100001)).isInstanceOf(org.springframework.web.server.ResponseStatusException.class);
-        budget.settle(month,4900000,1000);
+        var month = budget.reserve(4900000);
+        assertThatThrownBy(() -> budget.reserve(100001))
+                .isInstanceOf(org.springframework.web.server.ResponseStatusException.class);
+        budget.settle(month, 4900000, 1000);
         assertThat(budget.reserve(4999000)).isEqualTo(month);
+    }
+
+    @Test void missingUsageKeepsFullReservationAndActualAboveMaximumNeverIssuesNegativeRefund() {
+        omitUsage.set(true);
+        var result = voice.interpret(wav(), LocalDate.of(2026, 11, 23), List.of("Restaurantes"), Voice.Path.direct);
+        assertThat(result.draft().amount()).isEqualTo(4290);
+        assertThat(result.microUsd()).isNull();
+        assertThat(db.sql("select micro_usd from voice_budget").query(Integer.class).single()).isEqualTo(5_000);
+
+        db.sql("delete from " + SCHEMA + ".voice_budget").update();
+        var month = budget.reserve(5_000);
+        budget.settle(month, 5_000, 7_500);
+        assertThat(db.sql("select micro_usd from voice_budget where month=?").param(month)
+                .query(Integer.class).single()).isEqualTo(7_500);
     }
 
     private DiaryTest.Browser login() throws Exception {
@@ -140,7 +198,7 @@ class VoiceContractTest {
         var result = json.readTree(response.body());
         assertThat(result.get("amount").asLong()).isEqualTo(4290);
         assertThat(result.get("category").asString()).isEqualTo("Restaurantes");
-        assertThat(requests.size()).isEqualTo(2);
+        assertThat(requests).hasSize(2);
         assertThat(browser.read("/api/expenses")).isEqualTo("[]");
         assertThat(browser.read("/api/categories")).isEqualTo("[]");
     }
@@ -151,14 +209,14 @@ class VoiceContractTest {
         assertThat(db.sql("select count(*) from voice_budget").query(Integer.class).single()).isZero();
         budget.reserve(5_000_000);
         assertThat(draft(browser, wav()).statusCode()).isEqualTo(429);
-        assertThat(requests.size()).isZero();
+        assertThat(requests).isEmpty();
     }
 
     @Test void concurrentRequestsShareTheCapAndUnknownCostKeepsTheReservation() throws Exception {
         var first = login();
         var second = login();
         failExtraction.set(true);
-        var month = budget.reserve(4_984_000);
+        var month = budget.reserve(4_975_000);
         var gate = new CyclicBarrier(2);
         try (var executor = Executors.newFixedThreadPool(2)) {
             Callable<Integer> firstDraft = () -> {
@@ -173,7 +231,7 @@ class VoiceContractTest {
             assertThat(List.of(firstResult.get(15, TimeUnit.SECONDS), secondResult.get(15, TimeUnit.SECONDS)))
                     .containsExactlyInAnyOrder(429, 502);
         }
-        assertThat(requests.size()).isEqualTo(2);
+        assertThat(requests).hasSize(2);
         assertThat(db.sql("select micro_usd from voice_budget where month=?").param(month)
                 .query(Integer.class).single()).isEqualTo(5_000_000);
     }

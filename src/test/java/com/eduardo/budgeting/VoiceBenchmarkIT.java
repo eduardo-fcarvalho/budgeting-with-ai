@@ -35,7 +35,7 @@ class VoiceBenchmarkIT {
     }
 
     @Test void pairedTrials() throws Exception {
-        if (System.getenv().getOrDefault("OPENAI_API_KEY", "").isBlank()
+        if (System.getenv().getOrDefault("GEMINI_API_KEY", "").isBlank()
                 || System.getenv().getOrDefault("DATABASE_URL", "").isBlank()) {
             throw new IllegalStateException("Defina a chave de IA e o banco que controla o orçamento do piloto.");
         }

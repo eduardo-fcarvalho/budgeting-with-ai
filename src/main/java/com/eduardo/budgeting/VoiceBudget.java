@@ -19,8 +19,14 @@ record VoiceBudget(JdbcClient db) {
         return month;
     }
     void settle(LocalDate month, int maximum, int actual) {
-        if (actual < 0 || actual > maximum) throw new IllegalStateException("Uso fora da faixa prevista");
-        db.sql("update voice_budget set micro_usd=micro_usd-? where month=?")
-                .params(maximum-actual, month).update();
+        if (actual < 0 || maximum < 0) throw new IllegalStateException("Uso fora da faixa prevista");
+        if (actual < maximum) {
+            db.sql("update voice_budget set micro_usd=greatest(0, micro_usd-?) where month=?")
+                    .params(maximum - actual, month).update();
+        } else if (actual > maximum) {
+            int excess = (int) Math.min(5_000_000L, (long) actual - maximum);
+            db.sql("update voice_budget set micro_usd=least(5000000, micro_usd+?) where month=?")
+                    .params(excess, month).update();
+        }
     }
 }
