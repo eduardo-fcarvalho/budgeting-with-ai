@@ -24,16 +24,27 @@ function displayPrice(price: string) {
   return amount === null ? price.trim() : money(amount);
 }
 
+function matchCategory(raw: string | null | undefined, categories: string[]) {
+  const trimmed = raw?.trim();
+  if (!trimmed) return "";
+  const exact = categories.find((name) => name === trimmed);
+  if (exact) return exact;
+  const lower = trimmed.toLocaleLowerCase("pt-BR");
+  return categories.find((name) => name.toLocaleLowerCase("pt-BR") === lower) ?? "";
+}
+
 export function ExpenseEditor({
   diary,
   expense,
   mode,
   done,
+  onManageCategories,
 }: {
   diary: ReturnType<typeof useDiary>;
   expense: Expense | null;
   mode: Mode;
   done: (savedDate?: string) => void;
+  onManageCategories?: () => void;
 }) {
   const [id] = useState(() => expense?.id || crypto.randomUUID());
   const [view, setView] = useState<Mode>(mode);
@@ -77,15 +88,17 @@ export function ExpenseEditor({
     ["Categoria", cleanCategory, draftToReview.category.trim()],
   ];
   const categories = diary.data?.categories ?? [];
-  const categoryName = cleanCategory.toLocaleLowerCase("pt-BR");
-  const newCategory = cleanCategory && !categories.some(
-    (name) => name.toLocaleLowerCase("pt-BR") === categoryName,
-  );
+  const selectedCategory = categories.includes(cleanCategory) ? cleanCategory : "";
+  const missingDraftCategory = draftReady && categories.length > 0 && !selectedCategory;
   const fields = {
     price: amount ? "" : "Informe um valor positivo com até duas casas decimais, como 1.234,56.",
     date: date ? "" : "Selecione a data do gasto.",
     description: description.trim() ? "" : "Informe uma descrição.",
-    category: cleanCategory ? "" : "Informe uma categoria.",
+    category: selectedCategory
+      ? ""
+      : categories.length === 0
+        ? "Cadastre uma categoria pessoal antes de confirmar."
+        : "Selecione uma categoria pessoal cadastrada.",
   };
   const issues = Object.entries(fields).filter(([, issue]) => issue);
   const invalid = (field: keyof typeof fields) => Boolean(attempt && fields[field]);
@@ -178,7 +191,7 @@ export function ExpenseEditor({
       description: draft.description || "",
       price: inputPrice(draft.amount),
       date: draft.date || localDate(),
-      category: draft.category || "",
+      category: matchCategory(draft.category, categories),
     };
     if (changed) setDraftToReview(proposed);
     else applyDraft(proposed);
@@ -214,7 +227,7 @@ export function ExpenseEditor({
         description: description.trim(),
         amount,
         date,
-        category: cleanCategory,
+        category: selectedCategory,
       }, Boolean(expense));
       done(saved.date);
     } catch (err) {
@@ -271,8 +284,13 @@ export function ExpenseEditor({
               <Icon name="sparkles" />
               <span>
                 <strong>Rascunho gerado por IA</strong>
-                {price ? "Confira e ajuste os campos antes de confirmar." :
-                  "Informe o valor e confira os demais campos."}
+                {!price && missingDraftCategory
+                  ? "Informe o valor, selecione uma categoria pessoal e confira os demais campos."
+                  : !price
+                    ? "Informe o valor e confira os demais campos."
+                    : missingDraftCategory
+                      ? "Selecione uma categoria pessoal e confira os demais campos."
+                      : "Confira e ajuste os campos antes de confirmar."}
               </span>
             </div>
           )}
@@ -336,40 +354,59 @@ export function ExpenseEditor({
           </div>
           <div className="editor-field">
             <label htmlFor="editor-category">Categoria</label>
-            <input
+            <select
               id="editor-category"
-              list="editor-categories"
-              value={category}
-              maxLength={80}
+              value={selectedCategory}
+              disabled={categories.length === 0}
               onChange={(event) => setCategory(event.target.value)}
               required
               aria-invalid={invalid("category")}
-              aria-describedby={invalid("category") ? "editor-category-error" :
-                newCategory ? "editor-new-category" : undefined}
-            />
+              aria-describedby={
+                invalid("category")
+                  ? "editor-category-error"
+                  : missingDraftCategory
+                    ? "editor-draft-category-hint"
+                    : categories.length === 0
+                      ? "editor-empty-categories"
+                      : undefined
+              }
+            >
+              <option value="">
+                {categories.length === 0
+                  ? "Nenhuma categoria cadastrada"
+                  : "Selecione uma categoria"}
+              </option>
+              {categories.map((name) => <option key={name} value={name}>{name}</option>)}
+            </select>
             {hint("category")}
           </div>
-          <datalist id="editor-categories">
-            {categories.map((name) => <option key={name} value={name} />)}
-          </datalist>
-          {categories.length > 0 && (
+          {missingDraftCategory && !invalid("category") && (
+            <small className="editor-category-hint" id="editor-draft-category-hint">
+              Selecione uma categoria pessoal para confirmar este rascunho.
+            </small>
+          )}
+          {categories.length > 0 ? (
             <div className="editor-categories" role="group" aria-label="Categorias pessoais">
               {categories.map((name) => (
                 <button
                   key={name}
                   type="button"
-                  aria-pressed={category === name}
+                  aria-pressed={selectedCategory === name}
                   onClick={() => setCategory(name)}
                 >
                   <CategoryDot category={name} /> {name}
                 </button>
               ))}
             </div>
-          )}
-          {newCategory && (
-            <small className="editor-category-hint" id="editor-new-category">
-              A categoria “{cleanCategory}” será criada ao confirmar.
-            </small>
+          ) : (
+            <div className="editor-empty-categories" id="editor-empty-categories">
+              <p>Cadastre uma categoria pessoal antes de registrar gastos.</p>
+              {onManageCategories && (
+                <button type="button" className="secondary" onClick={onManageCategories}>
+                  Gerenciar categorias
+                </button>
+              )}
+            </div>
           )}
           {!diary.online && <p className="editor-alert" role="status">Reconecte para salvar o gasto.</p>}
           {error && <p className="editor-alert" role="alert" ref={saveError} tabIndex={-1}>{error}</p>}

@@ -14,9 +14,14 @@ export class HttpError extends Error {
       429: "O limite de voz foi atingido. Você pode digitar o gasto.",
       503: "Serviço temporariamente indisponível. Você pode digitar o gasto.",
     };
+    const codeMessages: Record<string, string> = {
+      "category-already-exists": "Essa categoria pessoal já existe.",
+      "category-in-use": "Não é possível excluir uma categoria pessoal que possui gastos.",
+      "category-not-found": "Selecione uma categoria pessoal cadastrada.",
+    };
     super(authRateLimited
       ? "Muitas solicitações. Aguarde e tente novamente."
-      : descriptions[status] || "Falha no servidor. Tente novamente.");
+      : (code && codeMessages[code]) || descriptions[status] || "Falha no servidor. Tente novamente.");
     this.status = status;
     this.code = code;
     this.authRateLimited = authRateLimited;

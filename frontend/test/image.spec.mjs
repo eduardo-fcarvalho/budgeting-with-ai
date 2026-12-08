@@ -11,13 +11,20 @@ async function login(page, account) {
   await page.getByRole("button", { name: "Acessar meu diário" }).click();
 }
 
+async function createCategory(page, category) {
+  await page.getByRole("button", { name: "Ajustes" }).click();
+  await page.getByLabel("Nova categoria").fill(category);
+  await page.getByRole("button", { name: "Adicionar categoria" }).click();
+  await expect(page.getByRole("button", { name: `Excluir categoria ${category}` })).toBeVisible();
+}
+
 async function confirmExpense(page, description, category) {
   await page.getByRole("button", { name: "Novo gasto" }).click();
   const editor = page.getByRole("dialog", { name: "Novo gasto" });
   await editor.getByRole("button", { name: "Preencher manualmente" }).click();
   await editor.getByLabel("Valor (R$)", { exact: true }).fill("23,45");
   await editor.getByLabel("Descrição").fill(description);
-  await editor.getByLabel("Categoria", { exact: true }).fill(category);
+  await editor.getByLabel("Categoria", { exact: true }).selectOption(category);
   await editor.getByRole("button", { name: "Confirmar gasto" }).click();
   await expect(page.getByRole("heading", { name: description })).toBeVisible();
 }
@@ -28,6 +35,8 @@ test("imagem do piloto persiste gastos e separa as contas no mesmo navegador", a
   await login(page, "a");
   const description = "Passagem fictícia da primeira conta";
   const category = "Transporte de teste";
+  await createCategory(page, category);
+  await page.getByRole("button", { name: "Início" }).click();
   await confirmExpense(page, description, category);
 
   await page.reload();
@@ -54,5 +63,7 @@ test("imagem do piloto persiste gastos e separa as contas no mesmo navegador", a
   await login(page, "b");
   await expect(page.getByText("Nenhum gasto em", { exact: false })).toBeVisible();
   await expect(saved).toHaveCount(0);
+  await createCategory(page, "Leitura de teste");
+  await page.getByRole("button", { name: "Início" }).click();
   await confirmExpense(page, "Livro fictício da segunda conta", "Leitura de teste");
 });

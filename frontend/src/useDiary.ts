@@ -24,10 +24,16 @@ function isTemporaryReadFailure(error: unknown) {
   );
 }
 
+const nonAccessConflictCodes = new Set([
+  "expense-retry-conflict",
+  "category-already-exists",
+  "category-in-use",
+]);
+
 function isAccessRejection(error: unknown) {
   return error instanceof HttpError && (
     error.status === 401 || error.status === 403 ||
-    (error.status === 409 && error.code !== "expense-retry-conflict")
+    (error.status === 409 && !nonAccessConflictCodes.has(error.code ?? ""))
   );
 }
 
@@ -354,9 +360,6 @@ export function useDiary() {
       (previous, saved) => ({
         ...previous,
         expenses: [...previous.expenses.filter((row) => row.id !== saved.id), saved],
-        categories: previous.categories.includes(saved.category)
-          ? previous.categories
-          : [...previous.categories, saved.category],
       }),
     );
   }
@@ -366,8 +369,37 @@ export function useDiary() {
       expenses: previous.expenses.filter((expense) => expense.id !== id),
     }));
   }
+  function createCategory(name: string) {
+    const trimmed = name.trim();
+    return mutate<{ name: string }>(
+      "categories",
+      "POST",
+      JSON.stringify({ name: trimmed }),
+      (previous, created) => {
+        const createdName = created?.name ?? trimmed;
+        return {
+          ...previous,
+          categories: previous.categories.includes(createdName)
+            ? previous.categories
+            : [...previous.categories, createdName].sort((a, b) => a.localeCompare(b, "pt-BR")),
+        };
+      },
+    );
+  }
+  function deleteCategory(name: string) {
+    return mutate<void>(
+      "categories/" + encodeURIComponent(name),
+      "DELETE",
+      undefined,
+      (previous) => ({
+        ...previous,
+        categories: previous.categories.filter((category) => category !== name),
+      }),
+    );
+  }
   return {
-    marker, data, busy, online, notice, refresh, retrySync, login, logout, mutate, saveExpense, deleteExpense,
+    marker, data, busy, online, notice, refresh, retrySync, login, logout, mutate,
+    saveExpense, deleteExpense, createCategory, deleteCategory,
     syncFailed: notice === pendingSyncNotice,
   };
 }
