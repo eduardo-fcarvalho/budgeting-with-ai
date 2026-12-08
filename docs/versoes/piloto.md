@@ -45,9 +45,11 @@ na avaliação local. O uso da PWA nos dois celulares ainda precisa ser validado
 2. Com a interface aprovada, escolher a hospedagem com endereço HTTPS incluído e configurar o PostgreSQL
    e o backup externo. Na publicação, confirmar a instalação e o uso da PWA nos dois celulares.
    [Pesquisa de hospedagem](../pesquisa-piloto.md)
-3. A escolha definitiva do modelo de voz depende do ensaio com a chave da OpenAI. Medir acerto em
+3. A escolha definitiva do caminho e do modelo de voz depende do ensaio com `GEMINI_API_KEY`
+   (padrão inicial `VOICE_PATH=direct` com `gemini-3.5-flash-lite`, comparado com
+   `VOICE_PATH=transcription` via `gemini-3.5-transcribe` e `gemini-3.5-flash-lite`). Medir acerto em
    português, latência e custo por rascunho correto dentro do teto compartilhado.
-   [Ensaio de voz](../../README.md#voz-e-experimento-pago)
+   [Ensaio de voz](../../README.md#voz-e-experimento-pago) · [ADR 0005](../adr/0005-voz-google-genai.md) · [Issue #29](https://github.com/eduardo-fcarvalho/budgeting-with-ai/issues/29)
 
 ## Limites de login e sessão
 

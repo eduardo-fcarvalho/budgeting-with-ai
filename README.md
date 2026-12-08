@@ -16,7 +16,7 @@ no dia, semana, mês ou ano selecionado e permite filtrar o histórico. O tema p
 
 Use Docker Compose e defina `POSTGRES_PASSWORD` no ambiente ou em uma cópia local de
 `.env.example`. Para testar no computador, execute
-`OPENAI_API_KEY= COOKIE_SECURE=false docker compose up --build -d` e abra http://localhost:8080.
+`GEMINI_API_KEY= COOKIE_SECURE=false docker compose up --build -d` e abra http://localhost:8080.
 Essa configuração permite avaliar o diário manual e a consulta offline sem chamadas de voz.
 A primeira inicialização cria as tabelas com Flyway. O volume PostgreSQL é exclusivo do piloto.
 A [PoC e seu Compose MySQL](poc/README.md) estão preservados com a documentação original.
@@ -51,17 +51,22 @@ O [registro do piloto](docs/versoes/piloto.md#cobertura-e-ci) detalha os cenári
 
 ## Voz e experimento pago
 
-Sem `OPENAI_API_KEY`, o diário manual continua disponível. Com a chave no servidor,
-a configuração inicial usa `gpt-transcribe` e `gpt-6-luna`. A transcrição usa
-detecção automática de idioma e resposta JSON. A extração instrui o modelo em português.
-O próprio servidor valida o cabeçalho PCM e o limite de 30 segundos.
-`VOICE_PATH=direct` seleciona o candidato de áudio direto para comparação.
+Sem `GEMINI_API_KEY`, o diário manual continua disponível. Com a chave no servidor,
+a configuração inicial (`VOICE_PATH=direct`) usa `gemini-3.5-flash-lite` em chamada
+única multimodal (`audio/wav` inline), saída estruturada em JSON Schema e raciocínio
+desativado. O próprio servidor valida o cabeçalho PCM e o limite de 30 segundos.
+`VOICE_PATH=transcription` seleciona o caminho em duas etapas para comparação, com
+`gemini-3.5-transcribe` (dica `pt-BR`) seguido de extração com `gemini-3.5-flash-lite`.
 
-Os valores são registrados em milionésimos de dólar por mês UTC. A reserva é atômica
-no PostgreSQL e compartilhada pelas contas e pelo experimento. Uma falha de custo desconhecido
-mantém a reserva. O candidato direto reserva até US$ 4,10112 por tentativa e devolve o excedente
-após receber a contagem de tokens. Com pouco saldo ele pode ficar indisponível antes do caminho em duas etapas.
-A tabela de preços e os limites de entrada/saída usados no código devem ser revistos juntos quando o modelo mudar.
+Os valores são registrados em milionésimos de dólar por mês UTC, com teto mensal de US$ 5
+na tabela `voice_budget`. A reserva é atômica no PostgreSQL e compartilhada pelas contas
+e pelo experimento. Uma falha de custo desconhecido mantém a reserva. O caminho `direct`
+reserva US$ 0,005 (5.000 milionésimos de dólar) por tentativa e o caminho `transcription`
+reserva US$ 0,025 (25.000 milionésimos de dólar), devolvendo o excedente após receber a
+contagem de tokens de entrada e saída (`gemini-3.5-flash-lite`: US$ 0,30/1M entrada e
+US$ 2,50/1M saída; `gemini-3.5-transcribe`: US$ 3,50/1M entrada e US$ 21,00/1M saída).
+A tabela de preços e os limites de entrada/saída usados no código devem ser revistos juntos
+quando o modelo mudar.
 
 Para o ensaio, use Java 25, Python 3 e FFmpeg. Aponte `DATABASE_URL`, usuário e senha **para o mesmo banco que
 controla o orçamento de IA**. Prepare os nove clipes com `python3 scripts/prepare-benchmark.py`.
@@ -71,7 +76,7 @@ incluindo termos esperados na descrição, e calcula o custo por rascunho corret
 tentativas é conhecido. Falhas são registradas por código, e cada método continua enquanto couber no saldo. Os três WAVs adicionais são falas sintéticas
 sobre centavos e data relativa, categoria nova e valor ambíguo. O caso recording-2 fica fora da pontuação de valor,
 pois os dois gabaritos históricos discordam. A seleção definitiva do modelo depende dos resultados.
-Consulte a [comparação de preços e o protocolo](docs/pesquisa-piloto.md).
+Consulte a [comparação de preços e o protocolo](docs/pesquisa-piloto.md) e a [decisão sobre Google GenAI](docs/adr/0005-voz-google-genai.md).
 
 ## Deploy e recuperação
 
