@@ -5,12 +5,17 @@ Diário pessoal de gastos em reais, com conferência de lançamentos ditados e c
 O piloto está em avaliação local. Eduardo aprovou o visual do redesenho do Diário de gastos.
 A consulta do histórico durante falhas temporárias foi validada em navegador.
 O Diário confirma gastos salvos ou excluídos mesmo quando a atualização do histórico falha.
+As categorias pessoais passam a ser criadas e removidas manualmente antes do registro de gastos.
 O piloto limita as consultas de sessão e as tentativas de login.
 A validação nos dois celulares e a decisão de publicação seguem pendentes.
-Consulte o [registro do piloto](docs/versoes/piloto.md) e o [briefing](docs/briefing.md).
+Consulte o [registro do piloto](docs/versoes/piloto.md), o [briefing](docs/briefing.md) e a
+[decisão sobre categorias manuais e filtros](docs/adr/0006-categorias-manuais-e-filtros.md).
 
-No celular, **Novo gasto** oferece registro manual e por voz. O painel mostra os totais por categoria pessoal
-no dia, semana, mês ou ano selecionado e permite filtrar o histórico. O tema pode ser claro ou escuro.
+No celular, **Ajustes** gerencia as categorias pessoais (`POST` e `DELETE /api/categories`) e **Novo gasto**
+oferece registro manual e por voz com seleção restrita às categorias cadastradas. O painel mostra os totais
+por categoria pessoal no dia, semana, mês ou ano selecionado e permite filtrar o histórico na interface ou
+via `GET /api/expenses` (`from`, `to`, `category`, `q`, `minAmount`, `maxAmount`), mantendo a carga completa
+sem parâmetros para a cópia offline. O tema pode ser claro ou escuro.
 
 ## Rodar o piloto
 
@@ -74,7 +79,7 @@ Execute apenas `RUN_PAID_BENCHMARK=yes ./mvnw -Dtest=VoiceBenchmarkIT test` com 
 Cada tentativa informa o caso, o método e a latência. A comparação registra acerto por campo,
 incluindo termos esperados na descrição, e calcula o custo por rascunho correto quando o consumo de todas as
 tentativas é conhecido. Falhas são registradas por código, e cada método continua enquanto couber no saldo. Os três WAVs adicionais são falas sintéticas
-sobre centavos e data relativa, categoria nova e valor ambíguo. O caso recording-2 fica fora da pontuação de valor,
+sobre centavos e data relativa, categoria ausente na lista (esperando abstenção `null`) e valor ambíguo. O caso recording-2 fica fora da pontuação de valor,
 pois os dois gabaritos históricos discordam. A seleção definitiva do modelo depende dos resultados.
 Consulte a [comparação de preços e o protocolo](docs/pesquisa-piloto.md) e a [decisão sobre Google GenAI](docs/adr/0005-voz-google-genai.md).
 

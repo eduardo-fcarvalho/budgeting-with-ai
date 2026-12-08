@@ -12,8 +12,16 @@ na avaliação local. O uso da PWA nos dois celulares ainda precisa ser validado
 - PWA React com login por sessão e dados separados por titular. O diário permite criar, editar e excluir
   gastos em reais, consultar por mês e somar por categoria. O histórico sincronizado fica disponível para
   consulta offline e durante falhas temporárias do servidor. O logout limpa a cópia local.
-- Rascunho por voz para conferência. Ao confirmar, o gasto e a categoria nova sugerida são gravados juntos.
-  O teto de IA é de US$ 5 por mês UTC para o conjunto das contas e dos experimentos.
+- Categorias pessoais gerenciadas manualmente em **Ajustes** (`POST` e `DELETE /api/categories`), com resposta `409`
+  para duplicidade ou categoria pessoal com gastos vinculados, e validação em `POST`/`PUT /api/expenses`
+  exigindo categoria pessoal cadastrada (`400 category-not-found`). O rascunho por voz só propõe categorias
+  pessoais já cadastradas pelo titular (retornando `null` quando nenhuma corresponde), e o editor exige seleção
+  de categoria existente antes da confirmação do gasto. O teto de IA é de US$ 5 por mês UTC para o conjunto
+  das contas e dos experimentos.
+  [ADR 0006](../adr/0006-categorias-manuais-e-filtros.md) · [Issue #31](https://github.com/eduardo-fcarvalho/budgeting-with-ai/issues/31)
+- `GET /api/expenses` aceita filtros opcionais em SQL (`from`, `to`, `category`, `q`, `minAmount`, `maxAmount`)
+  e preserva a listagem completa sem parâmetros para a sincronização offline da PWA.
+  [ADR 0006](../adr/0006-categorias-manuais-e-filtros.md) · [Issue #31](https://github.com/eduardo-fcarvalho/budgeting-with-ai/issues/31)
 - API Spring com PostgreSQL e migrações Flyway. A imagem Docker serve a PWA e a API na mesma origem.
   O roteiro de recuperação tem scripts de backup e restauração.
 - Limites públicos de login e consulta de sessão aplicados antes de acessar o PostgreSQL.
@@ -78,9 +86,9 @@ independentes. [Cabeçalhos do Fly Proxy](https://docs.fly.io/networking/request
 | Verificação | O que cobre |
 | --- | --- |
 | Guardrails | Regras dos hooks e proteção das migrações Flyway existentes na base do PR. |
-| API | Sessões e isolamento, cotas públicas de login e sessão, limites de gastos em centavos, repetição e rollback, contrato de voz com provedor simulado e reserva concorrente no PostgreSQL. |
-| PWA | Valores e períodos, edição e rascunhos, consulta offline e recuperação após falhas HTTP ou limite de sessão, logout e revogação de sessão na reconexão ou com falha na limpeza local. |
-| Imagem | Login, gasto e categoria pessoal persistidos, consulta offline e troca de conta no mesmo navegador com a aplicação empacotada. |
+| API | Sessões e isolamento, cadastro e exclusão manual de categorias pessoais (`409` duplicada/em uso e `400` inexistente em gastos), filtros SQL em `GET /api/expenses`, cotas públicas de login e sessão, limites de gastos em centavos, repetição e rollback, contrato de voz restrito a categorias cadastradas com provedor simulado e reserva concorrente no PostgreSQL. |
+| PWA | Gestão de categorias pessoais em **Ajustes**, seleção estrita no editor manual e em rascunhos de voz, valores e períodos, edição e rascunhos, consulta offline e recuperação após falhas HTTP ou limite de sessão, logout e revogação de sessão na reconexão ou com falha na limpeza local. |
+| Imagem | Login, criação manual de categoria pessoal e registro de gasto persistidos, consulta offline e troca de conta no mesmo navegador com a aplicação empacotada. |
 | Recuperação sob demanda | Backup de dados fictícios, restauração em banco vazio, exclusão das sessões e teto de voz esgotado no mês UTC. |
 
 Os quatro checks de PR devem estar verdes antes do merge. A recuperação sob demanda
@@ -90,9 +98,12 @@ antes da publicação. O ensaio pago de voz continua manual.
 
 ## Interface e análise por categoria
 
-- O botão central no celular oferece registro manual e por voz. O editor permite reutilizar
-  uma categoria pessoal ou digitar uma nova.
-  [Sistema visual do BG-07](../../design-system/budgeting-with-ai/MASTER.md)
+- As categorias pessoais são listadas, criadas e excluídas (quando sem gastos) na aba **Ajustes**.
+- O botão central no celular oferece registro manual e por voz. O editor exige escolher uma categoria pessoal
+  cadastrada (por seletor ou atalhos); sem categorias pessoais, orienta e leva a **Ajustes** (**Gerenciar categorias**),
+  e rascunhos de voz sem categoria correspondente retornam `null` para escolha manual antes de confirmar.
+  [Sistema visual do BG-07](../../design-system/budgeting-with-ai/MASTER.md) ·
+  [ADR 0006](../adr/0006-categorias-manuais-e-filtros.md) · [Issue #31](https://github.com/eduardo-fcarvalho/budgeting-with-ai/issues/31)
 - O resumo começa no mês corrente. Os períodos diário, semanal, mensal e anual controlam os totais
   por categoria e o histórico. A semana começa na segunda-feira. Selecionar uma categoria no painel
   filtra o histórico.
