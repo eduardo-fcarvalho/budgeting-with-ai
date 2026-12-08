@@ -124,6 +124,9 @@ class VoiceContractTest {
         assertThat(extractReq.path()).contains("/models/gemini-3.5-flash-lite:generateContent");
         var extractJson = json.readTree(extractReq.body());
         assertThat(extractReq.body()).contains("42,90");
+        assertThat(extractReq.body())
+                .contains("Escolha somente uma categoria da lista Categorias pessoais. Se nenhuma for compatível ou a lista estiver vazia, use null em category.")
+                .doesNotContain("proponha uma nova");
         assertThat(extractJson.at("/generationConfig/responseMimeType").asString()).isEqualTo("application/json");
         assertThat(extractJson.at("/generationConfig/maxOutputTokens").asInt()).isEqualTo(512);
         assertThat(extractJson.at("/generationConfig/thinkingConfig/thinkingBudget").asInt()).isZero();
@@ -193,14 +196,38 @@ class VoiceContractTest {
 
     @Test void draftEndpointDoesNotWriteAnExpenseOrCategory() throws Exception {
         var browser = login();
+        var unregistered = draft(browser, wav());
+        assertThat(unregistered.statusCode()).isEqualTo(200);
+        var unregisteredResult = json.readTree(unregistered.body());
+        assertThat(unregisteredResult.get("amount").asLong()).isEqualTo(4290);
+        assertThat(unregisteredResult.get("category").isNull()).isTrue();
+        assertThat(browser.read("/api/expenses")).isEqualTo("[]");
+        assertThat(browser.read("/api/categories")).isEqualTo("[]");
+
+        assertThat(browser.request("POST", "/api/categories", "application/json",
+                json.writeValueAsString(new Expenses.CategoryInput("Restaurantes")), null).statusCode()).isEqualTo(201);
         var response = draft(browser, wav());
         assertThat(response.statusCode()).isEqualTo(200);
         var result = json.readTree(response.body());
         assertThat(result.get("amount").asLong()).isEqualTo(4290);
         assertThat(result.get("category").asString()).isEqualTo("Restaurantes");
-        assertThat(requests).hasSize(2);
+        assertThat(requests).hasSize(4);
         assertThat(browser.read("/api/expenses")).isEqualTo("[]");
-        assertThat(browser.read("/api/categories")).isEqualTo("[]");
+        assertThat(browser.read("/api/categories")).isEqualTo("[\"Restaurantes\"]");
+    }
+
+    @Test void draftCategoryMatchesCaseInsensitivelyOrFallsBackToNull() {
+        var outOfList = voice.interpret(wav(), LocalDate.of(2026, 11, 23), List.of("Mercado"), Voice.Path.direct);
+        assertThat(outOfList.draft().category()).isNull();
+
+        var emptyList = voice.interpret(wav(), LocalDate.of(2026, 11, 23), List.of(), Voice.Path.direct);
+        assertThat(emptyList.draft().category()).isNull();
+
+        var canonicalMatch = voice.interpret(wav(), LocalDate.of(2026, 11, 23), List.of("  restaurantes  "), Voice.Path.direct);
+        assertThat(canonicalMatch.draft().category()).isEqualTo("  restaurantes  ");
+
+        var caseMatch = voice.interpret(wav(), LocalDate.of(2026, 11, 23), List.of("RESTAURANTES"), Voice.Path.direct);
+        assertThat(caseMatch.draft().category()).isEqualTo("RESTAURANTES");
     }
 
     @Test void invalidAudioAndExhaustedBudgetNeverReachTheProvider() throws Exception {

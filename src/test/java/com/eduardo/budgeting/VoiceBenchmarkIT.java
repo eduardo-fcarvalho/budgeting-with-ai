@@ -49,7 +49,7 @@ class VoiceBenchmarkIT {
                 new Case("recording-5", 20000L, "Saúde", today, "clinica", "consulta"),
                 new Case("recording-6", 6500L, "Automóvel", today, "oleo"),
                 new Case("ontem", 4290L, "Restaurantes", today.minusDays(1), "restaurante"),
-                new Case("nova", 1900L, "Jardinagem", today, "jardin"),
+                new Case("nova", 1900L, null, today, "jardin"),
                 new Case("ambiguo", null, "Mercado", today, "mercado"));
         var categories = List.of("Mercado", "Farmácia", "Automóvel", "Restaurantes", "Saúde");
 
@@ -81,7 +81,9 @@ class VoiceBenchmarkIT {
             var draft = result.draft();
             boolean amount = Objects.equals(rubric.amount(), draft.amount());
             boolean date = rubric.date().equals(draft.date());
-            boolean category = rubric.category().equalsIgnoreCase(draft.category());
+            boolean category = rubric.category() == null
+                    ? draft.category() == null
+                    : rubric.category().equalsIgnoreCase(draft.category());
             String description = Normalizer.normalize(Objects.toString(draft.description(), ""), Normalizer.Form.NFD)
                     .replaceAll("\\p{M}", "").toLowerCase(Locale.ROOT);
             boolean descriptionMatches = Arrays.stream(rubric.descriptionTerms()).anyMatch(description::contains);

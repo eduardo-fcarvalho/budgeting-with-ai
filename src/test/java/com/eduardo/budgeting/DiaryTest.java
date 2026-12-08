@@ -2,6 +2,7 @@ package com.eduardo.budgeting;
 
 import java.net.*;
 import java.net.http.*;
+import java.nio.charset.StandardCharsets;
 import java.time.*;
 import java.util.*;
 import java.util.concurrent.Executors;
@@ -99,6 +100,16 @@ class DiaryTest {
         return browser;
     }
 
+    private void createCategory(Browser browser, String name) throws Exception {
+        String body = json.writeValueAsString(new Expenses.CategoryInput(name));
+        assertThat(browser.request("POST", "/api/categories", "application/json", body, null).statusCode())
+                .isEqualTo(201);
+    }
+
+    private static String encodePath(String segment) {
+        return URLEncoder.encode(segment, StandardCharsets.UTF_8).replace("+", "%20");
+    }
+
     @Test void twoPeopleCanOnlyManageTheirOwnDiary() throws Exception {
         var anonymous = new Browser(port, json);
         UUID first=UUID.randomUUID(), second=UUID.randomUUID(), entry=UUID.randomUUID();
@@ -115,6 +126,7 @@ class DiaryTest {
         a.token=null;
         assertThat(a.request("POST",url,"application/json",expense,null).statusCode()).isEqualTo(403);
         a.token=token;
+        createCategory(a, "Restaurantes");
         for(int retry=0; retry<2; retry++)
             assertThat(a.request("POST",url,"application/json",expense,null).statusCode()).isEqualTo(201);
         assertThat(json.readTree(a.read(url)).size()).isEqualTo(1);
@@ -141,6 +153,7 @@ class DiaryTest {
 
     private String createAndReadExpense(String description) throws Exception {
         var browser = login(UUID.randomUUID());
+        createCategory(browser, "Mercado");
         String body = json.writeValueAsString(new Expenses.Expense(
                 UUID.randomUUID(), description, 100L, LocalDate.now(), "Mercado"));
         assertThat(browser.request("POST", "/api/expenses", "application/json", body, null).statusCode())
@@ -235,8 +248,10 @@ class DiaryTest {
         assertThat(browser.read("/api/categories")).isEqualTo("[]");
     }
 
-    @Test void conflictingRetryLeavesTheFirstExpenseAndRollsBackTheNewCategory() throws Exception {
+    @Test void conflictingRetryLeavesTheFirstExpenseAndPreCreatedCategories() throws Exception {
         var browser = login(UUID.randomUUID());
+        createCategory(browser, "Mercado");
+        createCategory(browser, "Outro");
         UUID id = UUID.randomUUID();
         LocalDate date = LocalDate.now();
         String original = json.writeValueAsString(new Expenses.Expense(id, "Gasto fictício", 4290L, date, "Mercado"));
@@ -250,6 +265,174 @@ class DiaryTest {
         var expenses = json.readTree(browser.read("/api/expenses"));
         assertThat(expenses.size()).isEqualTo(1);
         assertThat(expenses.get(0).get("amount").asLong()).isEqualTo(4290);
-        assertThat(browser.read("/api/categories")).isEqualTo("[\"Mercado\"]");
+        assertThat(expenses.get(0).get("category").asString()).isEqualTo("Mercado");
+        assertThat(browser.read("/api/categories")).isEqualTo("[\"Mercado\",\"Outro\"]");
+    }
+
+    @Test void manualCategoryCreationValidationConflictAndAccountIsolation() throws Exception {
+        var a = login(UUID.randomUUID());
+        var b = login(UUID.randomUUID());
+
+        var created = a.request("POST", "/api/categories", "application/json",
+                json.writeValueAsString(new Expenses.CategoryInput("  Restaurantes  ")), null);
+        assertThat(created.statusCode()).isEqualTo(201);
+        assertThat(json.readTree(created.body()).get("name").asString()).isEqualTo("Restaurantes");
+
+        for (String duplicate : List.of("restaurantes", "  RESTAURANTES  ")) {
+            var res = a.request("POST", "/api/categories", "application/json",
+                    json.writeValueAsString(new Expenses.CategoryInput(duplicate)), null);
+            assertThat(res.statusCode()).isEqualTo(409);
+            assertThat(res.headers().firstValue("X-Budgeting-Error")).contains("category-already-exists");
+        }
+
+        for (String invalid : List.of("", "   ", "a".repeat(81))) {
+            assertThat(a.request("POST", "/api/categories", "application/json",
+                    json.writeValueAsString(new Expenses.CategoryInput(invalid)), null).statusCode()).isEqualTo(400);
+        }
+
+        createCategory(b, "Restaurantes");
+        createCategory(b, "Farmácia");
+        assertThat(a.read("/api/categories")).isEqualTo("[\"Restaurantes\"]");
+        assertThat(b.read("/api/categories")).isEqualTo("[\"Farmácia\",\"Restaurantes\"]");
+    }
+
+    @Test void deletingCategoriesHandlesUnusedInUseNotFoundIsolationAndEncoding() throws Exception {
+        var a = login(UUID.randomUUID());
+        var b = login(UUID.randomUUID());
+        createCategory(a, "Saúde e Lazer");
+        createCategory(a, "Mercado");
+        createCategory(b, "Viagem");
+
+        UUID expenseId = UUID.randomUUID();
+        String expense = json.writeValueAsString(
+                new Expenses.Expense(expenseId, "Compra fictícia", 2500L, LocalDate.now(), "Mercado"));
+        assertThat(a.request("POST", "/api/expenses", "application/json", expense, null).statusCode()).isEqualTo(201);
+
+        var inUse = a.request("DELETE", "/api/categories/Mercado", "application/json", "", null);
+        assertThat(inUse.statusCode()).isEqualTo(409);
+        assertThat(inUse.headers().firstValue("X-Budgeting-Error")).contains("category-in-use");
+
+        assertThat(a.request("DELETE", "/api/categories/Inexistente", "application/json", "", null).statusCode())
+                .isEqualTo(404);
+        assertThat(a.request("DELETE", "/api/categories/Viagem", "application/json", "", null).statusCode())
+                .isEqualTo(404);
+        assertThat(b.read("/api/categories")).isEqualTo("[\"Viagem\"]");
+
+        assertThat(a.request("DELETE", "/api/categories/" + encodePath("Saúde e Lazer"), "application/json", "", null)
+                .statusCode()).isEqualTo(204);
+        assertThat(a.read("/api/categories")).isEqualTo("[\"Mercado\"]");
+
+        assertThat(a.request("DELETE", "/api/expenses/" + expenseId, "application/json", "", null).statusCode())
+                .isEqualTo(204);
+        assertThat(a.request("DELETE", "/api/categories/Mercado", "application/json", "", null).statusCode())
+                .isEqualTo(204);
+        assertThat(a.read("/api/categories")).isEqualTo("[]");
+    }
+
+    @Test void expensesRejectMissingOrOtherAccountCategories() throws Exception {
+        var a = login(UUID.randomUUID());
+        var b = login(UUID.randomUUID());
+        createCategory(a, "Mercado");
+        createCategory(b, "Privada");
+
+        UUID id = UUID.randomUUID();
+        LocalDate date = LocalDate.now();
+        String missingCreate = json.writeValueAsString(
+                new Expenses.Expense(id, "Sem categoria", 1000L, date, "Inexistente"));
+        var resMissingCreate = a.request("POST", "/api/expenses", "application/json", missingCreate, null);
+        assertThat(resMissingCreate.statusCode()).isEqualTo(400);
+        assertThat(resMissingCreate.headers().firstValue("X-Budgeting-Error")).contains("category-not-found");
+
+        String otherAccountCreate = json.writeValueAsString(
+                new Expenses.Expense(id, "De outra conta", 1000L, date, "Privada"));
+        var resOtherCreate = a.request("POST", "/api/expenses", "application/json", otherAccountCreate, null);
+        assertThat(resOtherCreate.statusCode()).isEqualTo(400);
+        assertThat(resOtherCreate.headers().firstValue("X-Budgeting-Error")).contains("category-not-found");
+        assertThat(a.read("/api/expenses")).isEqualTo("[]");
+
+        String valid = json.writeValueAsString(new Expenses.Expense(id, "Gasto válido", 1000L, date, "Mercado"));
+        assertThat(a.request("POST", "/api/expenses", "application/json", valid, null).statusCode()).isEqualTo(201);
+
+        var resMissingEdit = a.request("PUT", "/api/expenses/" + id, "application/json", missingCreate, null);
+        assertThat(resMissingEdit.statusCode()).isEqualTo(400);
+        assertThat(resMissingEdit.headers().firstValue("X-Budgeting-Error")).contains("category-not-found");
+
+        var resOtherEdit = a.request("PUT", "/api/expenses/" + id, "application/json", otherAccountCreate, null);
+        assertThat(resOtherEdit.statusCode()).isEqualTo(400);
+        assertThat(resOtherEdit.headers().firstValue("X-Budgeting-Error")).contains("category-not-found");
+
+        var saved = json.readTree(a.read("/api/expenses"));
+        assertThat(saved.size()).isEqualTo(1);
+        assertThat(saved.get(0).get("category").asString()).isEqualTo("Mercado");
+    }
+
+    @Test void historyFiltersByDateCategorySearchAmountAndPreservesFullSync() throws Exception {
+        var a = login(UUID.randomUUID());
+        var b = login(UUID.randomUUID());
+        createCategory(a, "Mercado");
+        createCategory(a, "Restaurantes");
+        createCategory(a, "Saúde");
+        createCategory(b, "Mercado");
+
+        var e1 = new Expenses.Expense(UUID.randomUUID(), "Café 50% forte", 1500L, LocalDate.of(2026, 11, 10), "Mercado");
+        var e2 = new Expenses.Expense(UUID.randomUUID(), "Almoço 500 item_1", 4290L, LocalDate.of(2026, 11, 15), "Restaurantes");
+        var e3 = new Expenses.Expense(UUID.randomUUID(), "Compra c\\barra", 8000L, LocalDate.of(2026, 11, 20), "Mercado");
+        var e4 = new Expenses.Expense(UUID.randomUUID(), "Consulta itemX1", 20000L, LocalDate.of(2026, 11, 25), "Saúde");
+        for (var e : List.of(e1, e2, e3, e4)) {
+            assertThat(a.request("POST", "/api/expenses", "application/json", json.writeValueAsString(e), null)
+                    .statusCode()).isEqualTo(201);
+        }
+        var bExpense = new Expenses.Expense(
+                UUID.randomUUID(), "Café 50% outro", 1500L, LocalDate.of(2026, 11, 15), "Mercado");
+        assertThat(b.request("POST", "/api/expenses", "application/json", json.writeValueAsString(bExpense), null)
+                .statusCode()).isEqualTo(201);
+
+        var full = json.readTree(a.read("/api/expenses"));
+        assertThat(full.size()).isEqualTo(4);
+        assertThat(List.of(full.get(0).get("id").asString(), full.get(1).get("id").asString(),
+                full.get(2).get("id").asString(), full.get(3).get("id").asString()))
+                .containsExactly(e4.id().toString(), e3.id().toString(), e2.id().toString(), e1.id().toString());
+
+        assertThat(idsFrom(a.read("/api/expenses?from=2026-11-15")))
+                .containsExactly(e4.id().toString(), e3.id().toString(), e2.id().toString());
+        assertThat(idsFrom(a.read("/api/expenses?to=2026-11-15")))
+                .containsExactly(e2.id().toString(), e1.id().toString());
+        assertThat(idsFrom(a.read("/api/expenses?from=2026-11-12&to=2026-11-22")))
+                .containsExactly(e3.id().toString(), e2.id().toString());
+        assertThat(idsFrom(a.read("/api/expenses?category=" + encodePath("  mercado  "))))
+                .containsExactly(e3.id().toString(), e1.id().toString());
+        assertThat(idsFrom(a.read("/api/expenses?q=" + encodePath("café"))))
+                .containsExactly(e1.id().toString());
+        assertThat(idsFrom(a.read("/api/expenses?q=" + encodePath("50%"))))
+                .containsExactly(e1.id().toString());
+        assertThat(idsFrom(a.read("/api/expenses?q=" + encodePath("item_1"))))
+                .containsExactly(e2.id().toString());
+        assertThat(idsFrom(a.read("/api/expenses?q=" + encodePath("c\\barra"))))
+                .containsExactly(e3.id().toString());
+        assertThat(idsFrom(a.read("/api/expenses?minAmount=4290")))
+                .containsExactly(e4.id().toString(), e3.id().toString(), e2.id().toString());
+        assertThat(idsFrom(a.read("/api/expenses?maxAmount=4290")))
+                .containsExactly(e2.id().toString(), e1.id().toString());
+        assertThat(idsFrom(a.read("/api/expenses?from=2026-11-10&to=2026-11-20&category=mercado&q=compra&minAmount=5000&maxAmount=9000")))
+                .containsExactly(e3.id().toString());
+        assertThat(idsFrom(b.read("/api/expenses?category=Mercado")))
+                .containsExactly(bExpense.id().toString());
+
+        for (String invalidQuery : List.of(
+                "/api/expenses?from=2026-11-20&to=2026-11-10",
+                "/api/expenses?minAmount=0",
+                "/api/expenses?maxAmount=0",
+                "/api/expenses?minAmount=5000&maxAmount=1000")) {
+            assertThat(a.request("GET", invalidQuery, "application/json", "", null).statusCode()).isEqualTo(400);
+        }
+    }
+
+    private List<String> idsFrom(String body) {
+        var array = json.readTree(body);
+        var ids = new ArrayList<String>();
+        for (var node : array) {
+            ids.add(node.get("id").asString());
+        }
+        return ids;
     }
 }
