@@ -62,7 +62,7 @@ jobs:
       DATABASE_URL: jdbc:postgresql://127.0.0.1:5432/budgeting
       POSTGRES_USER: budgeting
       POSTGRES_PASSWORD: ci-only
-      OPENAI_API_KEY: ''
+      GEMINI_API_KEY: ''
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:

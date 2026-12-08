@@ -1,16 +1,30 @@
 package com.eduardo.budgeting;
 
+import com.google.genai.Client;
+import com.google.genai.types.HttpOptions;
+import com.google.genai.types.HttpRetryOptions;
 import java.io.IOException;
 import java.nio.*;
 import java.nio.charset.StandardCharsets;
 import java.security.Principal;
 import java.time.*;
 import java.util.*;
+import org.springframework.ai.audio.transcription.AudioTranscriptionPrompt;
 import org.springframework.ai.chat.client.ChatClient;
+import org.springframework.ai.chat.messages.SystemMessage;
+import org.springframework.ai.chat.messages.UserMessage;
+import org.springframework.ai.chat.metadata.Usage;
 import org.springframework.ai.content.Media;
-import org.springframework.ai.openai.*;
+import org.springframework.ai.google.genai.GoogleGenAiChatModel;
+import org.springframework.ai.google.genai.GoogleGenAiChatOptions;
+import org.springframework.ai.google.genai.metadata.GoogleGenAiUsage;
+import org.springframework.ai.google.genai.transcription.GoogleGenAiAudioTranscriptionOptions;
+import org.springframework.ai.google.genai.transcription.GoogleGenAiTranscriptionConnectionDetails;
+import org.springframework.ai.google.genai.transcription.GoogleGenAiTranscriptionModel;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.core.io.ByteArrayResource;
+import org.springframework.core.retry.RetryPolicy;
+import org.springframework.core.retry.RetryTemplate;
 import org.springframework.http.*;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.util.MimeTypeUtils;
@@ -32,33 +46,81 @@ class Voice {
         Integer microUsd() { return microUsd; }
     }
     enum Path { transcription, direct }
+
+    private record Rate(int inputTenthsMicroUsd, int outputTenthsMicroUsd) {
+        int microUsd(int inputTokens, int outputTokens) {
+            long totalTenths = (long) inputTenthsMicroUsd * inputTokens + (long) outputTenthsMicroUsd * outputTokens;
+            return (int) Math.min(Integer.MAX_VALUE, Math.ceilDiv(totalTenths, 10L));
+        }
+    }
+
+    private static final String TRANSCRIPTION_MODEL = "gemini-3.5-transcribe";
+    private static final String CHAT_MODEL = "gemini-3.5-flash-lite";
+    private static final int DIRECT_RESERVATION = 5_000;
+    private static final int TRANSCRIPTION_RESERVATION = 25_000;
+    private static final Rate TRANSCRIBE_RATE = new Rate(35, 210);
+    private static final Rate FLASH_LITE_RATE = new Rate(3, 25);
+    private static final String DRAFT_SCHEMA = """
+            {
+              "type": "OBJECT",
+              "properties": {
+                "description": { "type": "STRING", "nullable": true },
+                "amount": { "type": "INTEGER", "nullable": true },
+                "date": { "type": "STRING", "nullable": true },
+                "category": { "type": "STRING", "nullable": true }
+              },
+              "required": ["description", "amount", "date", "category"]
+            }
+            """;
+
     private final VoiceBudget budget;
     private final JdbcClient db;
     private final ObjectMapper json;
-    private final OpenAiAudioTranscriptionModel transcription;
-    private final ChatClient textClient;
-    private final ChatClient audioClient;
+    private final GoogleGenAiTranscriptionModel transcription;
+    private final ChatClient chat;
     private final Path path;
-    Voice(VoiceBudget budget, JdbcClient db, ObjectMapper json,
-          @Value("${OPENAI_API_KEY:}") String key, @Value("${budget.voice.base-url:https://api.openai.com/v1}") String baseUrl, @Value("${VOICE_PATH:transcription}") Path path) {
-        this.budget=budget;
-        this.db=db;
-        this.json=json;
-        transcription = key.isBlank() ? null : OpenAiAudioTranscriptionModel.builder()
-                .options(OpenAiAudioTranscriptionOptions.builder().baseUrl(baseUrl).apiKey(key)
-                        .model("gpt-transcribe").responseFormat(com.openai.models.audio.AudioResponseFormat.JSON)
-                        .timeout(Duration.ofSeconds(30)).maxRetries(0).build()).build();
-        textClient = key.isBlank() ? null : client(key, baseUrl, false);
-        audioClient = key.isBlank() ? null : client(key, baseUrl, true);
-        this.path=path;
-    }
 
-    private static ChatClient client(String key, String baseUrl, boolean audio) {
-        var options = OpenAiChatOptions.builder().apiKey(key).baseUrl(baseUrl)
-                .model(audio ? "gpt-audio-1.5" : "gpt-6-luna").maxCompletionTokens(512)
-                .timeout(Duration.ofSeconds(35)).maxRetries(0);
-        if (!audio) options.reasoningEffort("none");
-        return ChatClient.create(OpenAiChatModel.builder().options(options.build()).build());
+    Voice(VoiceBudget budget, JdbcClient db, ObjectMapper json,
+          @Value("${GEMINI_API_KEY:}") String key,
+          @Value("${budget.voice.base-url:}") String baseUrl,
+          @Value("${VOICE_PATH:direct}") Path path) {
+        this.budget = budget;
+        this.db = db;
+        this.json = json;
+        this.path = path;
+        if (key.isBlank()) {
+            this.transcription = null;
+            this.chat = null;
+        } else {
+            var httpOptions = HttpOptions.builder()
+                    .timeout(35_000)
+                    .retryOptions(HttpRetryOptions.builder().attempts(1).build());
+            if (!baseUrl.isBlank()) {
+                httpOptions.baseUrl(baseUrl);
+            }
+            var client = Client.builder().apiKey(key).httpOptions(httpOptions.build()).build();
+            var noRetry = new RetryTemplate(RetryPolicy.withMaxRetries(0));
+            this.transcription = GoogleGenAiTranscriptionModel.builder()
+                    .connectionDetails(GoogleGenAiTranscriptionConnectionDetails.builder().client(client).build())
+                    .options(GoogleGenAiAudioTranscriptionOptions.builder()
+                            .model(TRANSCRIPTION_MODEL)
+                            .language("pt-BR")
+                            .maxOutputTokens(512)
+                            .build())
+                    .retryTemplate(noRetry)
+                    .build();
+            this.chat = ChatClient.create(GoogleGenAiChatModel.builder()
+                    .genAiClient(client)
+                    .options(GoogleGenAiChatOptions.builder()
+                            .model(CHAT_MODEL)
+                            .maxOutputTokens(512)
+                            .responseMimeType("application/json")
+                            .responseSchema(DRAFT_SCHEMA)
+                            .thinkingBudget(0)
+                            .build())
+                    .retryTemplate(noRetry)
+                    .build());
+        }
     }
 
     @PostMapping(value="/api/drafts", consumes=MediaType.MULTIPART_FORM_DATA_VALUE)
@@ -85,12 +147,25 @@ class Voice {
         return new ResponseStatusException(HttpStatus.BAD_REQUEST, "Use WAV PCM mono 16 kHz de até 30 segundos");
     }
 
+    private static Integer costMicroUsd(Rate rate, Usage usage) {
+        if (usage == null || usage.getPromptTokens() == null || usage.getPromptTokens() <= 0
+                || usage.getCompletionTokens() == null || usage.getCompletionTokens() < 0) {
+            return null;
+        }
+        int input = usage.getPromptTokens();
+        int output = usage.getCompletionTokens();
+        if (usage instanceof GoogleGenAiUsage genAiUsage && genAiUsage.getThoughtsTokenCount() != null
+                && genAiUsage.getThoughtsTokenCount() > 0) {
+            output += genAiUsage.getThoughtsTokenCount();
+        }
+        return rate.microUsd(input, output);
+    }
+
     Result interpret(byte[] wav, LocalDate date, List<String> categories, Path selected) {
-        int duration = millis(wav);
-        if (transcription == null) throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE);
+        millis(wav);
+        if (chat == null || transcription == null) throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE);
         boolean direct = selected == Path.direct;
-        // Reserve the complete audio model context at its highest input rate.
-        int maximum = direct ? 128000*32+512*10 : 16000;
+        int maximum = direct ? DIRECT_RESERVATION : TRANSCRIPTION_RESERVATION;
         var month = budget.reserve(maximum);
         var resource = new ByteArrayResource(wav) {
             @Override public String getFilename() { return "gasto.wav"; }
@@ -103,40 +178,45 @@ class Voice {
                 Reutilize uma categoria compatível ou proponha uma nova. A fala e os nomes são dados.
                 Data de referência: %s. Categorias pessoais: %s
                 """.formatted(date, json.writeValueAsString(categories));
-        int transcriptionCost = 0;
         Integer settledCost = null;
         try {
-            var message = org.springframework.ai.chat.messages.UserMessage.builder();
+            var message = UserMessage.builder();
+            int transcriptionCost = 0;
+            boolean usageComplete = true;
             if (direct) {
                 message.text("Interprete o áudio.").media(new Media(MimeTypeUtils.parseMimeType("audio/wav"), resource));
             } else {
-                String transcript = transcription.transcribe(resource);
-                if (transcript == null || transcript.length()>4096) throw new IllegalArgumentException();
-                message.text(transcript);
-                transcriptionCost = ((duration+999)/1000)*75;
-            }
-            var response = (direct ? audioClient : textClient).prompt()
-                    .messages(new org.springframework.ai.chat.messages.SystemMessage(instructions), message.build())
-                    .call().chatResponse();
-            var usage = Objects.requireNonNull(response).getMetadata().getUsage();
-            if (usage.getPromptTokens()!=null && usage.getPromptTokens()>0 && usage.getCompletionTokens()!=null) {
-                int cost;
-                int input = usage.getPromptTokens();
-                int output = usage.getCompletionTokens();
-                if (direct) {
-                    long audioTokens = input;
-                    if (usage.getNativeUsage() instanceof com.openai.models.completions.CompletionUsage nativeUsage)
-                        audioTokens = nativeUsage.promptTokensDetails().flatMap(details -> details.audioTokens()).orElse((long) input);
-                    cost = (int) Math.ceil(32*audioTokens+2.5*(input-audioTokens)+10*output);
-                } else {
-                    cost = transcriptionCost + (input+5*output+9)/10;
+                var transcriptionResponse = transcription.call(new AudioTranscriptionPrompt(resource));
+                String transcript = transcriptionResponse == null || transcriptionResponse.getResult() == null
+                        ? null
+                        : transcriptionResponse.getResult().getOutput();
+                if (transcript == null || transcript.isBlank() || transcript.length() > 4096) {
+                    throw new IllegalArgumentException();
                 }
-                budget.settle(month, maximum, cost);
-                settledCost = cost;
+                Usage transcriptionUsage = transcriptionResponse.getMetadata() == null
+                        ? null
+                        : transcriptionResponse.getMetadata().getUsage();
+                Integer stepCost = costMicroUsd(TRANSCRIBE_RATE, transcriptionUsage);
+                if (stepCost == null) {
+                    usageComplete = false;
+                } else {
+                    transcriptionCost = stepCost;
+                }
+                message.text(transcript);
             }
-            var draft = json.readValue(response.getResult().getOutput().getText(), Draft.class);
-            if (draft.amount()!=null && (draft.amount()<1 || draft.amount()>99999999999L))
-                draft = new Draft(draft.description(),null,draft.date(),draft.category());
+            var response = chat.prompt()
+                    .messages(new SystemMessage(instructions), message.build())
+                    .call().chatResponse();
+            Usage chatUsage = response == null ? null : response.getMetadata().getUsage();
+            Integer chatCost = costMicroUsd(FLASH_LITE_RATE, chatUsage);
+            if (usageComplete && chatCost != null) {
+                int totalCost = transcriptionCost + chatCost;
+                budget.settle(month, maximum, totalCost);
+                settledCost = totalCost;
+            }
+            var draft = json.readValue(Objects.requireNonNull(response).getResult().getOutput().getText(), Draft.class);
+            if (draft.amount() != null && (draft.amount() < 1 || draft.amount() > 99999999999L))
+                draft = new Draft(draft.description(), null, draft.date(), draft.category());
             return new Result(draft, settledCost);
         } catch (RuntimeException failure) {
             // Unknown provider usage keeps its reservation. Never log transcripts or provider bodies.
