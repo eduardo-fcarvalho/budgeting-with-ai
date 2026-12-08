@@ -6,7 +6,7 @@ case "$#:$*" in
 esac
 
 cd "$(dirname "$0")/.."
-export POSTGRES_PASSWORD=ci-only OPENAI_API_KEY= COOKIE_SECURE=false
+export POSTGRES_PASSWORD=ci-only GEMINI_API_KEY= COOKIE_SECURE=false
 override=$(mktemp)
 compose() {
     docker compose -p "budgeting-ci-$$" -f compose.yml -f "$override" "$@"
