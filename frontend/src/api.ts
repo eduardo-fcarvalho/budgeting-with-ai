@@ -27,7 +27,7 @@ export class HttpError extends Error {
     this.authRateLimited = authRateLimited;
   }
 }
-export type Session = { user: string | null; csrf: string };
+export type Session = { user: string | null; csrf: string; voice: boolean };
 export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
   const response = await fetch("/api/" + path, {
     ...init,

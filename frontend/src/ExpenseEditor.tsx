@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState, type FormEvent } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from "react";
 import { HttpError, message } from "./api";
 import { CategoryDot } from "./Breakdown";
 import { cents, localDate, money, type Draft, type Expense } from "./domain";
@@ -37,17 +37,23 @@ export function ExpenseEditor({
   diary,
   expense,
   mode,
+  voiceUnavailable = false,
   done,
   onManageCategories,
 }: {
   diary: ReturnType<typeof useDiary>;
   expense: Expense | null;
   mode: Mode;
+  voiceUnavailable?: boolean;
   done: (savedDate?: string) => void;
   onManageCategories?: () => void;
 }) {
+  const voiceDisabled = diary.voice === false;
   const [id] = useState(() => expense?.id || crypto.randomUUID());
-  const [view, setView] = useState<Mode>(mode);
+  const [view, setView] = useState<Mode>(() => (mode === "voice" && voiceDisabled ? "manual" : mode));
+  const [voiceFallback, setVoiceFallback] = useState(
+    () => Boolean(voiceUnavailable || (mode === "voice" && voiceDisabled)),
+  );
   const [initialDate] = useState(() => expense?.date || localDate());
   const [description, setDescription] = useState(expense?.description || "");
   const [price, setPrice] = useState(inputPrice(expense?.amount));
@@ -80,6 +86,8 @@ export function ExpenseEditor({
     date !== original.date ||
     cleanCategory !== original.category.trim();
   const draftReady = appliedDraft !== null;
+  const activeView: Mode = voiceDisabled && view === "voice" ? "manual" : view;
+  const showVoiceUnavailable = voiceDisabled && !draftReady && (voiceFallback || view === "voice");
   const decision = confirmClose ? "close" : draftToReview ? "replace" : null;
   const comparison = draftToReview && [
     ["Valor", displayPrice(price), displayPrice(draftToReview.price)],
@@ -153,11 +161,20 @@ export function ExpenseEditor({
     }
   }, [decision]);
 
+  useEffect(() => {
+    if (voiceDisabled && view === "voice") {
+      setVoiceFallback(true);
+      setAttempt(0);
+      setError("");
+      setView("manual");
+    }
+  }, [voiceDisabled, view]);
+
   useLayoutEffect(() => {
     const dialog = modal.current!;
     dialog.scrollTop = 0;
     dialog.querySelector<HTMLElement>("[data-editor-focus]")?.focus({ preventScroll: true });
-  }, [view, draftReady]);
+  }, [activeView, draftReady]);
 
   useLayoutEffect(() => {
     if (!attempt) return;
@@ -173,7 +190,7 @@ export function ExpenseEditor({
   function show(next: Mode) {
     setAttempt(0);
     setError("");
-    setView(next);
+    setView(next === "voice" && voiceDisabled ? "manual" : next);
   }
 
   function applyDraft(draft: EditorFields) {
@@ -255,14 +272,14 @@ export function ExpenseEditor({
             id="editor-title"
             tabIndex={-1}
             data-editor-focus={
-              (view === "manual" && draftReady) || (view === "voice" && !diary.online)
+              (activeView === "manual" && draftReady) || (activeView === "voice" && !diary.online)
                 ? "" : undefined
             }
           >
-            {expense ? "Editar gasto" : view === "voice" ? "Registro por voz" :
+            {expense ? "Editar gasto" : activeView === "voice" ? "Registro por voz" :
               draftReady ? "Revisar rascunho" : "Novo gasto"}
           </h2>
-          {view === "voice" && <p>Diga o valor, o que comprou e a categoria.</p>}
+          {activeView === "voice" && <p>Diga o valor, o que comprou e a categoria.</p>}
         </div>
         <button
           type="button"
@@ -275,10 +292,15 @@ export function ExpenseEditor({
         </button>
       </div>
 
-      {view === "voice" ? (
+      {activeView === "voice" ? (
         <VoiceRecorder diary={diary} onDraft={reviewDraft} onManual={() => show("manual")} />
       ) : (
         <form className="editor-form" onSubmit={submit} noValidate aria-busy={saving}>
+          {showVoiceUnavailable && (
+            <p className="editor-notice" role="status">
+              O registro por voz está desativado neste ambiente. Preencha o gasto manualmente.
+            </p>
+          )}
           {draftReady && (
             <div className="editor-draft">
               <Icon name="sparkles" />
@@ -429,7 +451,7 @@ export function ExpenseEditor({
               >
                 Descartar rascunho
               </button>
-            ) : !expense && (
+            ) : !expense && !voiceDisabled && (
               <button
                 type="button"
                 className="text editor-mode"
