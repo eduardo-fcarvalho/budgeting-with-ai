@@ -427,6 +427,27 @@ class DiaryTest {
         }
     }
 
+    @Test void sessionReportsVoiceDisabledWithoutConfiguredKeyAndWithoutTouchingDatabase() throws Exception {
+        var anonymous = new Browser(port, json);
+        var guestBody = anonymous.read("/api/session");
+        var guest = json.readTree(guestBody);
+        assertThat(guest.get("user").isNull()).isTrue();
+        assertThat(guest.get("csrf").asString()).isNotBlank();
+        assertThat(guest.get("voice").asBoolean()).isFalse();
+        assertThat(guest.propertyNames()).containsExactlyInAnyOrder("user", "csrf", "voice");
+
+        var account = UUID.randomUUID();
+        var browser = login(account);
+        clearInvocations(db);
+        var sessionBody = browser.read("/api/session");
+        var session = json.readTree(sessionBody);
+        assertThat(session.get("user").asString()).isEqualTo(account.toString());
+        assertThat(session.get("csrf").asString()).isNotBlank();
+        assertThat(session.get("voice").asBoolean()).isFalse();
+        assertThat(session.propertyNames()).containsExactlyInAnyOrder("user", "csrf", "voice");
+        verifyNoInteractions(db);
+    }
+
     private List<String> idsFrom(String body) {
         var array = json.readTree(body);
         var ids = new ArrayList<String>();

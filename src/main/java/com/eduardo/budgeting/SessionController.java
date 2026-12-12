@@ -9,10 +9,12 @@ import jakarta.servlet.http.*;
 
 @RestController
 class SessionController implements WebMvcConfigurer {
-    record Session(String user, String csrf) {}
+    private final Voice voice;
+    SessionController(Voice voice) { this.voice = voice; }
+    record Session(String user, String csrf, boolean voice) {}
     @GetMapping("/api/session")
     Session session(Principal user, CsrfToken csrf) {
-        return new Session(user == null ? null : user.getName(), csrf.getToken());
+        return new Session(user == null ? null : user.getName(), csrf.getToken(), user != null && voice.enabled());
     }
     @Override public void addInterceptors(InterceptorRegistry registry) {
         registry.addInterceptor(new HandlerInterceptor() {

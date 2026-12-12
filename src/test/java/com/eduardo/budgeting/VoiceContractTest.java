@@ -239,6 +239,26 @@ class VoiceContractTest {
         assertThat(requests).isEmpty();
     }
 
+    @Test void sessionReportsVoiceEnabledOnlyWhenAuthenticatedWithoutExposingKey() throws Exception {
+        var anonymous = new DiaryTest.Browser(port, json);
+        var guestBody = anonymous.read("/api/session");
+        var guest = json.readTree(guestBody);
+        assertThat(guest.get("user").isNull()).isTrue();
+        assertThat(guest.get("voice").asBoolean()).isFalse();
+        assertThat(guestBody).doesNotContain("local-contract-test");
+
+        var browser = login();
+        var sessionBody = browser.read("/api/session");
+        var session = json.readTree(sessionBody);
+        assertThat(session.get("voice").asBoolean()).isTrue();
+        assertThat(session.propertyNames()).containsExactlyInAnyOrder("user", "csrf", "voice");
+        assertThat(sessionBody).doesNotContain("local-contract-test");
+
+        budget.reserve(5_000_000);
+        var exhausted = json.readTree(browser.read("/api/session"));
+        assertThat(exhausted.get("voice").asBoolean()).isTrue();
+    }
+
     @Test void concurrentRequestsShareTheCapAndUnknownCostKeepsTheReservation() throws Exception {
         var first = login();
         var second = login();
