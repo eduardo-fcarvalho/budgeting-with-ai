@@ -3,10 +3,13 @@ package com.eduardo.budgeting;
 import java.net.*;
 import java.net.http.*;
 import java.nio.charset.StandardCharsets;
+import java.sql.Connection;
+import java.sql.SQLException;
 import java.time.*;
 import java.util.*;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicLong;
+import javax.sql.DataSource;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -14,6 +17,7 @@ import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalServerPort;
+import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.session.jdbc.JdbcIndexedSessionRepository;
@@ -446,6 +450,35 @@ class DiaryTest {
         assertThat(session.get("voice").asBoolean()).isFalse();
         assertThat(session.propertyNames()).containsExactlyInAnyOrder("user", "csrf", "voice");
         verifyNoInteractions(db);
+    }
+
+    @Test void readinessAllowsOnlyGetWithoutCacheAndRejectsHead() throws Exception {
+        var anonymous = new Browser(port, json);
+        var ready = anonymous.request("GET", "/readyz", "application/json", "", null);
+        assertThat(ready.statusCode()).isEqualTo(200);
+        assertThat(ready.body()).isEmpty();
+        assertThat(ready.headers().firstValue("Cache-Control")).contains("no-store");
+
+        var head = anonymous.request("HEAD", "/readyz", "application/json", "", null);
+        assertThat(head.statusCode()).isEqualTo(401);
+    }
+
+    @Test void readinessReturnsServiceUnavailableWhenDatabaseFails() throws Exception {
+        DataSource failingConnection = mock(DataSource.class);
+        when(failingConnection.getConnection()).thenThrow(new SQLException("Banco indisponível"));
+
+        DataSource invalidConnection = mock(DataSource.class);
+        Connection connection = mock(Connection.class);
+        when(invalidConnection.getConnection()).thenReturn(connection);
+        when(connection.isValid(1)).thenReturn(false);
+
+        for (DataSource candidate : List.of(failingConnection, invalidConnection)) {
+            var response = new ReadinessController(candidate).readiness();
+            assertThat(response.getStatusCode()).isEqualTo(HttpStatus.SERVICE_UNAVAILABLE);
+            assertThat(response.hasBody()).isFalse();
+            assertThat(response.getHeaders().getCacheControl()).isEqualTo("no-store");
+        }
+        verify(connection).close();
     }
 
     private List<String> idsFrom(String body) {
