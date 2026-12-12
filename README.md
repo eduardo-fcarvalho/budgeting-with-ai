@@ -56,7 +56,8 @@ O [registro do piloto](docs/versoes/piloto.md#cobertura-e-ci) detalha os cenári
 
 ## Voz e experimento pago
 
-Sem `GEMINI_API_KEY`, o diário manual continua disponível. Com a chave no servidor,
+Sem `GEMINI_API_KEY`, a sessão sinaliza a voz desativada e todos os pontos de entrada orientam
+diretamente ao preenchimento manual, sem solicitar o microfone. Com a chave no servidor,
 a configuração inicial (`VOICE_PATH=direct`) usa `gemini-3.5-flash-lite` em chamada
 única multimodal (`audio/wav` inline), saída estruturada em JSON Schema e raciocínio
 desativado. O próprio servidor valida o cabeçalho PCM e o limite de 30 segundos.
