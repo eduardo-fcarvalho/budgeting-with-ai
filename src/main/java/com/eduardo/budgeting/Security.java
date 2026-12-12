@@ -4,6 +4,7 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnWebApplication;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.security.core.userdetails.*;
@@ -46,6 +47,7 @@ class Security {
 
         @Bean SecurityFilterChain filterChain(HttpSecurity http) throws Exception {
             return http.authorizeHttpRequests(r -> r.requestMatchers("/api/session").permitAll()
+                            .requestMatchers(HttpMethod.GET, "/readyz").permitAll()
                             .requestMatchers("/api/**", "/v3/api-docs/**").authenticated()
                             .requestMatchers("/", "/index.html", "/assets/**", "/*.js", "/*.png", "/*.svg",
                                     "/*.webmanifest", "/*.json", "/error").permitAll().anyRequest().denyAll())

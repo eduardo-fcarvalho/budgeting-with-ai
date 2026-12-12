@@ -4,6 +4,9 @@
 !.mvn/**
 !src/main/**
 !frontend/**
+!deploy/fly/**
+!scripts/backup.sh
+!scripts/restore.sh
 frontend/node_modules
 frontend/dist
 frontend/test-results
