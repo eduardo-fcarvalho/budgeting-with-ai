@@ -63,10 +63,10 @@ export function useDiary() {
   const pendingSync = useRef<Marker | null>(null);
   const jobs = useRef(0);
   const adopt = (next: Marker | null) => {
+    if (!next || !same(next, markerRef.current)) setVoice(null);
     if (!same(next, markerRef.current)) {
       pendingSync.current = null;
       setData(null);
-      if (!next) setVoice(null);
     }
     markerRef.current = next;
     setMarker(next);
@@ -85,7 +85,6 @@ export function useDiary() {
     assertCurrent(active);
     csrf.current = null;
     adopt(null);
-    setVoice(null);
     setOnline(false);
     await change(active, null);
   }
@@ -219,7 +218,6 @@ export function useDiary() {
     } catch (err) {
       setOnline(false);
       adopt(null);
-      setVoice(null);
       setNotice(message(err));
     }
   }, [task]);
@@ -287,7 +285,6 @@ export function useDiary() {
     const active = markerRef.current;
     if (!active) return;
     adopt(null);
-    setVoice(null);
     setOnline(false);
     setData(null);
     try {

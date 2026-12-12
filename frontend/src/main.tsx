@@ -5,7 +5,7 @@ import { AppShell, Brand, type Screen } from "./AppShell";
 import { Breakdown } from "./Breakdown";
 import { CategorySettings } from "./CategorySettings";
 import { localDate, periodBounds, periodRows, totals, type Expense, type Period } from "./domain";
-import { ExpenseEditor } from "./ExpenseEditor";
+import { ExpenseEditor, voiceDisabledNotice } from "./ExpenseEditor";
 import { ExpenseHistory } from "./ExpenseHistory";
 import { Icon } from "./Icon";
 import { Overview, PeriodControls, periodName } from "./Overview";
@@ -15,7 +15,7 @@ import { consumeVoiceShortcut } from "./voiceShortcut";
 import "./style.css";
 
 type Diary = ReturnType<typeof useDiary>;
-type OpenEditor = { expense: Expense | null; mode: "manual" | "voice"; voiceUnavailable?: boolean };
+type OpenEditor = { expense: Expense | null; mode: "manual" | "voice" };
 
 function Login({ diary }: { diary: Diary }) {
   const [error, setError] = useState("");
@@ -162,12 +162,9 @@ function Book({ diary }: { diary: Diary }) {
   const voiceDisabled = voice === false;
 
   useEffect(() => {
-    if (!busy && consumeVoiceShortcut()) {
-      setEditor(voiceDisabled
-        ? { expense: null, mode: "manual", voiceUnavailable: true }
-        : { expense: null, mode: "voice" });
-    }
-  }, [busy, voiceDisabled]);
+    if (!busy && consumeVoiceShortcut())
+      setEditor({ expense: null, mode: "voice" });
+  }, [busy]);
 
   useEffect(() => {
     if (voiceDisabled && choosing) setChoosing(false);
@@ -339,7 +336,7 @@ function Book({ diary }: { diary: Diary }) {
                     </h2>
                     <p>
                       {voiceDisabled
-                        ? "O registro por voz está desativado neste ambiente. Preencha o gasto manualmente."
+                        ? voiceDisabledNotice
                         : "Dite o gasto e revise o rascunho preparado pela IA."}
                     </p>
                     <div className="voice-card-actions">
@@ -422,7 +419,6 @@ function Book({ diary }: { diary: Diary }) {
           diary={diary}
           expense={editor.expense}
           mode={editor.mode}
-          voiceUnavailable={editor.voiceUnavailable}
           done={finishEditing}
           onManageCategories={() => {
             restoreTo.current = null;

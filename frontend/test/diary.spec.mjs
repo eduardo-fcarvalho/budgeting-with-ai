@@ -211,6 +211,18 @@ async function synchronizedDiary(page, extraCategories = []) {
   return { saved, email, expense };
 }
 
+async function spyMicrophone(page, context) {
+  await context.grantPermissions(["microphone"], { origin: url });
+  await page.addInitScript(() => {
+    const capture = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
+    window.captureStarts = 0;
+    navigator.mediaDevices.getUserMedia = (...args) => {
+      window.captureStarts++;
+      return capture(...args);
+    };
+  });
+}
+
 test("limite de login informa o excesso e permite tentar entrar novamente", async ({ page }) => {
   await page.goto(url);
   const endpoint = url + "/api/login";
@@ -797,17 +809,11 @@ test("atalho instalado abre a voz sem capturar até o toque explícito", async (
   page.on("request", (request) => {
     if (request.url() === url + "/api/drafts") audioRequests++;
   });
-  await context.grantPermissions(["microphone"], { origin: url });
+  await spyMicrophone(page, context);
   await page.addInitScript(() => {
     const original = window.matchMedia.bind(window);
     window.matchMedia = (query) =>
       query === "(display-mode: standalone)" ? { matches: true } : original(query);
-    const capture = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
-    window.captureStarts = 0;
-    navigator.mediaDevices.getUserMedia = (...args) => {
-      window.captureStarts++;
-      return capture(...args);
-    };
   });
   await page.goto(url + "/?acao=gravar");
   await login(page, "instalado@example.test");
@@ -1478,15 +1484,7 @@ test("voz desativada orienta ao preenchimento manual nos quatro pontos de entrad
   voiceEnabled = false;
   const email = "voz-desativada@example.test";
   accountCategories.set(email, new Set(["Transporte"]));
-  await context.grantPermissions(["microphone"], { origin: url });
-  await page.addInitScript(() => {
-    const capture = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
-    window.captureStarts = 0;
-    navigator.mediaDevices.getUserMedia = (...args) => {
-      window.captureStarts++;
-      return capture(...args);
-    };
-  });
+  await spyMicrophone(page, context);
   await page.setViewportSize({ width: 390, height: 844 });
   await page.clock.setFixedTime(new Date(2026, 2, 15, 12));
   await page.goto(url);
@@ -1560,15 +1558,7 @@ test("reconexão após atalho offline redireciona para o editor manual quando a 
   context,
 }) => {
   voiceEnabled = false;
-  await context.grantPermissions(["microphone"], { origin: url });
-  await page.addInitScript(() => {
-    const capture = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
-    window.captureStarts = 0;
-    navigator.mediaDevices.getUserMedia = (...args) => {
-      window.captureStarts++;
-      return capture(...args);
-    };
-  });
+  await spyMicrophone(page, context);
   await page.setViewportSize({ width: 390, height: 844 });
   await synchronizedDiary(page);
   await expect.poll(() => page.evaluate(() => Boolean(navigator.serviceWorker.controller))).toBe(true);
@@ -1586,6 +1576,7 @@ test("reconexão após atalho offline redireciona para o editor manual quando a 
 
   const manualEditor = page.getByRole("dialog", { name: "Novo gasto" });
   await expect(manualEditor).toBeVisible();
+  await expect(manualEditor.getByRole("button", { name: "Confirmar gasto" })).toBeEnabled();
   await expect(manualEditor.getByRole("status")).toHaveText(
     "O registro por voz está desativado neste ambiente. Preencha o gasto manualmente.",
   );

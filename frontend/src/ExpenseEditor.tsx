@@ -8,6 +8,8 @@ import { VoiceRecorder } from "./VoiceRecorder";
 import "./editor.css";
 
 type Mode = "manual" | "voice";
+export const voiceDisabledNotice =
+  "O registro por voz está desativado neste ambiente. Preencha o gasto manualmente.";
 type EditorFields = {
   description: string;
   price: string;
@@ -37,23 +39,19 @@ export function ExpenseEditor({
   diary,
   expense,
   mode,
-  voiceUnavailable = false,
   done,
   onManageCategories,
 }: {
   diary: ReturnType<typeof useDiary>;
   expense: Expense | null;
   mode: Mode;
-  voiceUnavailable?: boolean;
   done: (savedDate?: string) => void;
   onManageCategories?: () => void;
 }) {
   const voiceDisabled = diary.voice === false;
   const [id] = useState(() => expense?.id || crypto.randomUUID());
   const [view, setView] = useState<Mode>(() => (mode === "voice" && voiceDisabled ? "manual" : mode));
-  const [voiceFallback, setVoiceFallback] = useState(
-    () => Boolean(voiceUnavailable || (mode === "voice" && voiceDisabled)),
-  );
+  const [fromVoice] = useState(() => mode === "voice");
   const [initialDate] = useState(() => expense?.date || localDate());
   const [description, setDescription] = useState(expense?.description || "");
   const [price, setPrice] = useState(inputPrice(expense?.amount));
@@ -87,7 +85,7 @@ export function ExpenseEditor({
     cleanCategory !== original.category.trim();
   const draftReady = appliedDraft !== null;
   const activeView: Mode = voiceDisabled && view === "voice" ? "manual" : view;
-  const showVoiceUnavailable = voiceDisabled && !draftReady && (voiceFallback || view === "voice");
+  const showVoiceUnavailable = voiceDisabled && fromVoice && !draftReady;
   const decision = confirmClose ? "close" : draftToReview ? "replace" : null;
   const comparison = draftToReview && [
     ["Valor", displayPrice(price), displayPrice(draftToReview.price)],
@@ -163,7 +161,6 @@ export function ExpenseEditor({
 
   useEffect(() => {
     if (voiceDisabled && view === "voice") {
-      setVoiceFallback(true);
       setAttempt(0);
       setError("");
       setView("manual");
@@ -298,7 +295,7 @@ export function ExpenseEditor({
         <form className="editor-form" onSubmit={submit} noValidate aria-busy={saving}>
           {showVoiceUnavailable && (
             <p className="editor-notice" role="status">
-              O registro por voz está desativado neste ambiente. Preencha o gasto manualmente.
+              {voiceDisabledNotice}
             </p>
           )}
           {draftReady && (
