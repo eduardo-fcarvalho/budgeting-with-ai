@@ -56,12 +56,14 @@ export function useDiary() {
   const [data, setData] = useState<Snapshot | null>(null);
   const [busy, setBusy] = useState(true);
   const [online, setOnline] = useState(false);
+  const [voice, setVoice] = useState<boolean | null>(null);
   const [notice, setNotice] = useState("");
   const csrf = useRef<{ epoch: string; token: string } | null>(null);
   const markerRef = useRef<Marker | null>(null);
   const pendingSync = useRef<Marker | null>(null);
   const jobs = useRef(0);
   const adopt = (next: Marker | null) => {
+    if (!next || !same(next, markerRef.current)) setVoice(null);
     if (!same(next, markerRef.current)) {
       pendingSync.current = null;
       setData(null);
@@ -97,6 +99,7 @@ export function useDiary() {
     });
     csrf.current = null;
     await change(active, null);
+    setVoice(null);
     setNotice("");
     setOnline(true);
   }
@@ -198,6 +201,7 @@ export function useDiary() {
           active = await change(active, session.user);
         }
         adopt(active);
+        setVoice(active ? Boolean(session.voice) : null);
         csrf.current = active ? { epoch: active.epoch, token: session.csrf } : null;
         if (!active || !same(active, pendingSync.current)) setNotice("");
         if (active) {
@@ -398,7 +402,7 @@ export function useDiary() {
     );
   }
   return {
-    marker, data, busy, online, notice, refresh, retrySync, login, logout, mutate,
+    marker, data, busy, online, voice, notice, refresh, retrySync, login, logout, mutate,
     saveExpense, deleteExpense, createCategory, deleteCategory,
     syncFailed: notice === pendingSyncNotice,
   };

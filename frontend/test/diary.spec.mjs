@@ -13,6 +13,7 @@ const authRateLimitHeaders = {
   "X-Budgeting-Error": "auth-rate-limited",
 };
 let account = null;
+let voiceEnabled = true;
 let server;
 let url;
 let shellRevision = "";
@@ -45,7 +46,7 @@ test.beforeAll(async () => {
       if (req.method !== "GET" && req.headers["x-csrf-token"] !== "fixture")
         return send({}, 403);
       if (path === "/api/session")
-        return send({ user: account, csrf: "fixture" });
+        return send({ user: account, csrf: "fixture", voice: Boolean(account && voiceEnabled) });
       if (path === "/api/login") {
         account = new URLSearchParams(body).get("username");
         if (!profiles.has(account)) profiles.set(account, new Map());
@@ -156,6 +157,7 @@ test.beforeAll(async () => {
 });
 test.afterEach(() => {
   account = null;
+  voiceEnabled = true;
   readFailures.clear();
 });
 test.afterAll(async () => {
@@ -207,6 +209,18 @@ async function synchronizedDiary(page, extraCategories = []) {
   await expect(saved).toBeVisible();
   await expect.poll(() => cachedHistoryCounts(page)).toEqual({ snapshots: 1, expenses: 1 });
   return { saved, email, expense };
+}
+
+async function spyMicrophone(page, context) {
+  await context.grantPermissions(["microphone"], { origin: url });
+  await page.addInitScript(() => {
+    const capture = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
+    window.captureStarts = 0;
+    navigator.mediaDevices.getUserMedia = (...args) => {
+      window.captureStarts++;
+      return capture(...args);
+    };
+  });
 }
 
 test("limite de login informa o excesso e permite tentar entrar novamente", async ({ page }) => {
@@ -795,17 +809,11 @@ test("atalho instalado abre a voz sem capturar até o toque explícito", async (
   page.on("request", (request) => {
     if (request.url() === url + "/api/drafts") audioRequests++;
   });
-  await context.grantPermissions(["microphone"], { origin: url });
+  await spyMicrophone(page, context);
   await page.addInitScript(() => {
     const original = window.matchMedia.bind(window);
     window.matchMedia = (query) =>
       query === "(display-mode: standalone)" ? { matches: true } : original(query);
-    const capture = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
-    window.captureStarts = 0;
-    navigator.mediaDevices.getUserMedia = (...args) => {
-      window.captureStarts++;
-      return capture(...args);
-    };
   });
   await page.goto(url + "/?acao=gravar");
   await login(page, "instalado@example.test");
@@ -1466,4 +1474,118 @@ test("editor exige categoria cadastrada, orienta quando vazio e trata rascunho d
   await review.getByRole("button", { name: "Confirmar gasto" }).click();
   await expect(review).toHaveCount(0);
   await expect(page.getByRole("heading", { name: "Livro técnico" })).toBeVisible();
+});
+
+test("voz desativada orienta ao preenchimento manual nos quatro pontos de entrada sem acionar o microfone", async ({
+  page,
+  context,
+}) => {
+  account = null;
+  voiceEnabled = false;
+  const email = "voz-desativada@example.test";
+  accountCategories.set(email, new Set(["Transporte"]));
+  await spyMicrophone(page, context);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.clock.setFixedTime(new Date(2026, 2, 15, 12));
+  await page.goto(url);
+  await login(page, email);
+
+  const voiceDisabledText = "O registro por voz está desativado neste ambiente. Preencha o gasto manualmente.";
+  const main = page.getByRole("main");
+  await expect(main.getByRole("heading", { name: "Registre seu primeiro gasto" })).toBeVisible();
+  await expect(main.getByText(voiceDisabledText)).toBeVisible();
+  await expect(main.getByRole("button", { name: "Preencher manualmente" })).toBeEnabled();
+  await expect(page.getByRole("button", { name: "Registrar por voz" })).toHaveCount(0);
+  await expect(page.locator(".voice-card-orb")).toHaveCount(0);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
+
+  await main.getByRole("button", { name: "Preencher manualmente" }).click();
+  const editor = page.getByRole("dialog", { name: "Novo gasto" });
+  const price = editor.getByLabel("Valor (R$)", { exact: true });
+  await expect(price).toBeFocused();
+  await expect(editor.getByRole("button", { name: "Registrar por voz" })).toHaveCount(0);
+  await expect(editor.getByRole("status")).toHaveCount(0);
+  await price.fill("12,50");
+  await editor.getByLabel("Descrição").fill("Passagem manual");
+  await editor.getByLabel("Categoria", { exact: true }).selectOption("Transporte");
+  await editor.getByRole("button", { name: "Confirmar gasto" }).click();
+  await expect(editor).toHaveCount(0);
+  await expect(page.getByRole("heading", { name: "Passagem manual" })).toBeVisible();
+
+  await expect(main.getByRole("heading", { name: "Registre um gasto" })).toBeVisible();
+  await expect(main.getByRole("heading", { name: "Registre por voz" })).toHaveCount(0);
+  await expect(main.getByText(voiceDisabledText)).toBeVisible();
+  await expect(main.getByRole("button", { name: "Preencher manualmente" })).toBeEnabled();
+  await expect(page.getByRole("button", { name: "Registrar por voz" })).toHaveCount(0);
+  await expect(page.locator(".voice-card-orb")).toHaveCount(0);
+
+  for (const width of [320, 390, 1280]) {
+    await page.setViewportSize({ width, height: 844 });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
+  }
+  await page.setViewportSize({ width: 390, height: 844 });
+
+  const add = page.getByRole("button", { name: "Novo gasto" });
+  await add.click();
+  await expect(editor).toBeVisible();
+  await expect(price).toBeFocused();
+  await expect(editor.getByRole("button", { name: "Preencher manualmente" })).toHaveCount(0);
+  await expect(editor.getByRole("button", { name: "Registrar por voz" })).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await expect(editor).toHaveCount(0);
+  await expect(add).toBeFocused();
+
+  await page.goto(url + "/?acao=gravar");
+  await expect(page).toHaveURL(url + "/");
+  await expect(editor).toBeVisible();
+  const statusNotice = editor.getByRole("status");
+  await expect(statusNotice).toHaveText(voiceDisabledText);
+  await expect(price).toBeFocused();
+  await expect(editor.getByRole("button", { name: "Gravar gasto" })).toHaveCount(0);
+  await expect(editor.getByRole("button", { name: "Registrar por voz" })).toHaveCount(0);
+  expect(await editor.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true);
+  expect(await page.evaluate(() => window.captureStarts)).toBe(0);
+
+  await editor.getByRole("button", { name: "Fechar", exact: true }).click();
+  await expect(editor).toHaveCount(0);
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  expect(await page.evaluate(() => window.captureStarts)).toBe(0);
+  expect(profiles.get(email).size).toBe(1);
+});
+
+test("reconexão após atalho offline redireciona para o editor manual quando a voz está desativada", async ({
+  page,
+  context,
+}) => {
+  voiceEnabled = false;
+  await spyMicrophone(page, context);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await synchronizedDiary(page);
+  await expect.poll(() => page.evaluate(() => Boolean(navigator.serviceWorker.controller))).toBe(true);
+
+  await context.setOffline(true);
+  await page.goto(url + "/?acao=gravar");
+  const voiceDialog = page.getByRole("dialog", { name: "Registro por voz" });
+  await expect(voiceDialog).toBeVisible();
+  await expect(voiceDialog.getByRole("button", { name: "Gravar gasto", exact: true })).toBeDisabled();
+  expect(await page.evaluate(() => window.captureStarts)).toBe(0);
+
+  const sessionCheck = page.waitForResponse((response) => response.url() === url + "/api/session");
+  await context.setOffline(false);
+  expect((await sessionCheck).status()).toBe(200);
+
+  const manualEditor = page.getByRole("dialog", { name: "Novo gasto" });
+  await expect(manualEditor).toBeVisible();
+  await expect(manualEditor.getByRole("button", { name: "Confirmar gasto" })).toBeEnabled();
+  await expect(manualEditor.getByRole("status")).toHaveText(
+    "O registro por voz está desativado neste ambiente. Preencha o gasto manualmente.",
+  );
+  await expect(manualEditor.getByLabel("Valor (R$)", { exact: true })).toBeFocused();
+  await expect(manualEditor.getByRole("button", { name: "Gravar gasto" })).toHaveCount(0);
+  await expect(manualEditor.getByRole("button", { name: "Registrar por voz" })).toHaveCount(0);
+  expect(await page.evaluate(() => window.captureStarts)).toBe(0);
+
+  await page.keyboard.press("Escape");
+  await expect(manualEditor).toHaveCount(0);
+  await expect(page.getByRole("dialog")).toHaveCount(0);
 });

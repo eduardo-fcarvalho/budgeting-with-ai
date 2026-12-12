@@ -87,7 +87,7 @@ independentes. [Cabeçalhos do Fly Proxy](https://docs.fly.io/networking/request
 | --- | --- |
 | Guardrails | Regras dos hooks e proteção das migrações Flyway existentes na base do PR. |
 | API | Sessões e isolamento, cadastro e exclusão manual de categorias pessoais (`409` duplicada/em uso e `400` inexistente em gastos), filtros SQL em `GET /api/expenses`, cotas públicas de login e sessão, limites de gastos em centavos, repetição e rollback, contrato de voz restrito a categorias cadastradas com provedor simulado e reserva concorrente no PostgreSQL. |
-| PWA | Gestão de categorias pessoais em **Ajustes**, seleção estrita no editor manual e em rascunhos de voz, valores e períodos, edição e rascunhos, consulta offline e recuperação após falhas HTTP ou limite de sessão, logout e revogação de sessão na reconexão ou com falha na limpeza local. |
+| PWA | Gestão de categorias pessoais em **Ajustes**, seleção estrita no editor manual e em rascunhos de voz, modo manual quando a voz está desativada (Início, **Novo gasto**, editor e atalho sem microfone), valores e períodos, edição e rascunhos, consulta offline e recuperação após falhas HTTP ou limite de sessão, logout e revogação de sessão na reconexão ou com falha na limpeza local. |
 | Imagem | Login, criação manual de categoria pessoal e registro de gasto persistidos, consulta offline e troca de conta no mesmo navegador com a aplicação empacotada. |
 | Recuperação sob demanda | Backup de dados fictícios, restauração em banco vazio, exclusão das sessões e teto de voz esgotado no mês UTC. |
 
@@ -113,3 +113,6 @@ antes da publicação. O ensaio pago de voz continua manual.
   A captura começa ao tocar em **Gravar gasto**, inclusive quando a permissão já está
   concedida. É possível cancelar a gravação antes do envio. O rascunho segue para
   conferência antes da confirmação.
+- Sem chave de IA configurada no servidor, `GET /api/session` sinaliza a indisponibilidade de voz
+  e todos os pontos de entrada (Início, **Novo gasto**, editor e atalho **Gravar gasto**) orientam
+  diretamente ao preenchimento manual sem solicitar o microfone.

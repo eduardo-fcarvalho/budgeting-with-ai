@@ -21,7 +21,7 @@ async function createCategory(page, category) {
 async function confirmExpense(page, description, category) {
   await page.getByRole("button", { name: "Novo gasto" }).click();
   const editor = page.getByRole("dialog", { name: "Novo gasto" });
-  await editor.getByRole("button", { name: "Preencher manualmente" }).click();
+  await expect(editor.getByLabel("Valor (R$)", { exact: true })).toBeFocused();
   await editor.getByLabel("Valor (R$)", { exact: true }).fill("23,45");
   await editor.getByLabel("Descrição").fill(description);
   await editor.getByLabel("Categoria", { exact: true }).selectOption(category);

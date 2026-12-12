@@ -5,7 +5,7 @@ import { AppShell, Brand, type Screen } from "./AppShell";
 import { Breakdown } from "./Breakdown";
 import { CategorySettings } from "./CategorySettings";
 import { localDate, periodBounds, periodRows, totals, type Expense, type Period } from "./domain";
-import { ExpenseEditor } from "./ExpenseEditor";
+import { ExpenseEditor, voiceDisabledNotice } from "./ExpenseEditor";
 import { ExpenseHistory } from "./ExpenseHistory";
 import { Icon } from "./Icon";
 import { Overview, PeriodControls, periodName } from "./Overview";
@@ -158,12 +158,17 @@ function Book({ diary }: { diary: Diary }) {
   const restoreTo = useRef<HTMLElement | null>(null);
   const moveFocus = useRef(false);
   const recentHeading = useRef<HTMLHeadingElement>(null);
-  const { busy, data, online } = diary;
+  const { busy, data, online, voice } = diary;
+  const voiceDisabled = voice === false;
 
   useEffect(() => {
     if (!busy && consumeVoiceShortcut())
       setEditor({ expense: null, mode: "voice" });
   }, [busy]);
+
+  useEffect(() => {
+    if (voiceDisabled && choosing) setChoosing(false);
+  }, [voiceDisabled, choosing]);
 
   useEffect(() => {
     function onHashChange() {
@@ -284,8 +289,12 @@ function Book({ diary }: { diary: Diary }) {
         screen={screen}
         onNavigate={navigate}
         onNew={() => {
-          restoreTo.current = document.activeElement as HTMLElement | null;
-          setChoosing(true);
+          if (voiceDisabled) {
+            openEditor("manual");
+          } else {
+            restoreTo.current = document.activeElement as HTMLElement | null;
+            setChoosing(true);
+          }
         }}
         online={online}
         busy={busy}
@@ -319,21 +328,31 @@ function Book({ diary }: { diary: Diary }) {
                 <section className="voice-card" aria-labelledby="voice-card-title">
                   <div className="voice-card-copy">
                     <h2 id="voice-card-title">
-                      {firstExpense ? "Registre seu primeiro gasto" : "Registre por voz"}
+                      {firstExpense
+                        ? "Registre seu primeiro gasto"
+                        : voiceDisabled
+                          ? "Registre um gasto"
+                          : "Registre por voz"}
                     </h2>
-                    <p>Dite o gasto e revise o rascunho preparado pela IA.</p>
+                    <p>
+                      {voiceDisabled
+                        ? voiceDisabledNotice
+                        : "Dite o gasto e revise o rascunho preparado pela IA."}
+                    </p>
                     <div className="voice-card-actions">
-                      {firstExpense && (
+                      {(firstExpense || voiceDisabled) && (
                         <button className="primary" type="button" disabled={!online || busy} onClick={() => openEditor("manual")}>
                           <Icon name="keyboard" /> Preencher manualmente
                         </button>
                       )}
-                      <button className={firstExpense ? "secondary" : "primary"} type="button" disabled={!online || busy} onClick={() => openEditor("voice")}>
-                        <Icon name="mic" /> Registrar por voz
-                      </button>
+                      {!voiceDisabled && (
+                        <button className={firstExpense ? "secondary" : "primary"} type="button" disabled={!online || busy} onClick={() => openEditor("voice")}>
+                          <Icon name="mic" /> Registrar por voz
+                        </button>
+                      )}
                     </div>
                   </div>
-                  {!firstExpense && (
+                  {!firstExpense && !voiceDisabled && (
                     <div className="voice-card-orb" aria-hidden="true">
                       <Icon name="mic" size={37} />
                     </div>
@@ -394,7 +413,7 @@ function Book({ diary }: { diary: Diary }) {
           )}
         </div>
       </AppShell>
-      {choosing && <ExpenseChoices choose={openEditor} close={() => setChoosing(false)} available={online && !busy} />}
+      {choosing && !voiceDisabled && <ExpenseChoices choose={openEditor} close={() => setChoosing(false)} available={online && !busy} />}
       {editor && (
         <ExpenseEditor
           diary={diary}

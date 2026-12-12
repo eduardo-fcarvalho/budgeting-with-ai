@@ -123,6 +123,10 @@ class Voice {
         }
     }
 
+    boolean enabled() {
+        return chat != null && transcription != null;
+    }
+
     @PostMapping(value="/api/drafts", consumes=MediaType.MULTIPART_FORM_DATA_VALUE)
     Draft draft(@RequestParam MultipartFile audio, @RequestParam LocalDate date, Principal user) throws IOException {
         var categories = db.sql("select name from category where owner=? order by normalized limit 40")
@@ -163,7 +167,7 @@ class Voice {
 
     Result interpret(byte[] wav, LocalDate date, List<String> categories, Path selected) {
         millis(wav);
-        if (chat == null || transcription == null) throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE);
+        if (!enabled()) throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE);
         boolean direct = selected == Path.direct;
         int maximum = direct ? DIRECT_RESERVATION : TRANSCRIPTION_RESERVATION;
         var month = budget.reserve(maximum);
