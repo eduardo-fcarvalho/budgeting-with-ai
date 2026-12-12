@@ -7,6 +7,7 @@ A consulta do histórico durante falhas temporárias foi validada em navegador.
 O Diário confirma gastos salvos ou excluídos mesmo quando a atualização do histórico falha.
 As categorias pessoais passam a ser criadas e removidas manualmente antes do registro de gastos.
 O piloto limita as consultas de sessão e as tentativas de login.
+A configuração do Fly.io verifica se o piloto consegue acessar o PostgreSQL.
 A validação nos dois celulares e a decisão de publicação seguem pendentes.
 Consulte o [registro do piloto](docs/versoes/piloto.md), o [briefing](docs/briefing.md) e a
 [decisão sobre categorias manuais e filtros](docs/adr/0006-categorias-manuais-e-filtros.md).
@@ -85,6 +86,9 @@ pois os dois gabaritos históricos discordam. A seleção definitiva do modelo d
 Consulte a [comparação de preços e o protocolo](docs/pesquisa-piloto.md) e a [decisão sobre Google GenAI](docs/adr/0005-voz-google-genai.md).
 
 ## Deploy e recuperação
+
+O [roteiro do Fly.io Free](docs/deploy-fly.md) reúne a configuração de uma máquina de 512 MB,
+o orçamento estimado, os segredos necessários e o caminho de recuperação do backup diário.
 
 A imagem Docker serve PWA e API na mesma origem, usa a porta de `PORT` (8080 por padrão)
 e inicia como usuário sem privilégios. Na plataforma escolhida, publique o Dockerfile com
