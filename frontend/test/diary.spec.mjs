@@ -1685,15 +1685,28 @@ test("PWA já instalada em modo standalone não exibe o botão de instalação",
       }
       return originalMatchMedia(query);
     };
+    Object.defineProperty(Navigator.prototype, "userAgent", {
+      get: () =>
+        "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1",
+    });
+    Object.defineProperty(Navigator.prototype, "standalone", { get: () => true });
   });
   await page.setViewportSize({ width: 390, height: 844 });
   await synchronizedDiary(page);
 
   await page.getByRole("button", { name: "Ajustes" }).click();
+  await page.evaluate(() => {
+    const event = new Event("beforeinstallprompt", { cancelable: true });
+    event.prompt = async () => {};
+    event.userChoice = Promise.resolve({ outcome: "accepted" });
+    window.dispatchEvent(event);
+  });
   await expect(page.getByRole("button", { name: "Adicionar à tela inicial" })).toHaveCount(0);
   await expect(page.getByRole("heading", { name: "Aplicativo" })).toHaveCount(0);
 
   await page.setViewportSize({ width: 1280, height: 844 });
+  const nav = page.getByRole("navigation", { name: "Navegação principal" });
+  await expect(nav.getByRole("button", { name: "Adicionar à tela inicial" })).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Adicionar à tela inicial" })).toHaveCount(0);
   await expect(page.getByRole("heading", { name: "Aplicativo" })).toHaveCount(0);
 });
