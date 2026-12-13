@@ -11,6 +11,7 @@ import { Icon } from "./Icon";
 import { Overview, PeriodControls, periodName } from "./Overview";
 import { ThemeToggle } from "./ThemeToggle";
 import { useDiary } from "./useDiary";
+import { useInstallPrompt } from "./useInstallPrompt";
 import { consumeVoiceShortcut } from "./voiceShortcut";
 import "./style.css";
 
@@ -145,6 +146,40 @@ function ExpenseChoices({
   );
 }
 
+function InstallInstructions({ close }: { close: () => void }) {
+  const modal = useRef<HTMLDialogElement>(null);
+  useLayoutEffect(() => {
+    const dialog = modal.current!;
+    dialog.showModal();
+    return () => dialog.close();
+  }, []);
+
+  return (
+    <dialog
+      ref={modal}
+      className="choice-sheet install-sheet"
+      aria-labelledby="install-dialog-title"
+      onCancel={(event) => {
+        event.preventDefault();
+        close();
+      }}
+    >
+      <div className="heading">
+        <h2 id="install-dialog-title">Adicionar à tela inicial</h2>
+      </div>
+      <ol className="install-steps">
+        <li>Toque em <strong>Compartilhar</strong> na barra do navegador.</li>
+        <li>Escolha <strong>Adicionar à Tela de Início</strong>.</li>
+      </ol>
+      <div className="install-sheet-actions">
+        <button type="button" className="primary" onClick={close} autoFocus>
+          Fechar
+        </button>
+      </div>
+    </dialog>
+  );
+}
+
 function Book({ diary }: { diary: Diary }) {
   const [screen, setScreen] = useState(currentScreen);
   const [period, setPeriod] = useState<Period>("month");
@@ -152,12 +187,14 @@ function Book({ diary }: { diary: Diary }) {
   const [homeCategory, setHomeCategory] = useState<string | null>(null);
   const [historyCategory, setHistoryCategory] = useState<string | null>(null);
   const [choosing, setChoosing] = useState(false);
+  const [installHelp, setInstallHelp] = useState(false);
   const [editor, setEditor] = useState<OpenEditor | null>(null);
   const [notice, setNotice] = useState<{ text: string; date?: string } | null>(null);
   const [historyRevision, setHistoryRevision] = useState(0);
   const restoreTo = useRef<HTMLElement | null>(null);
   const moveFocus = useRef(false);
   const recentHeading = useRef<HTMLHeadingElement>(null);
+  const installPrompt = useInstallPrompt();
   const { busy, data, online, voice } = diary;
   const voiceDisabled = voice === false;
 
@@ -169,6 +206,10 @@ function Book({ diary }: { diary: Diary }) {
   useEffect(() => {
     if (voiceDisabled && choosing) setChoosing(false);
   }, [voiceDisabled, choosing]);
+
+  useEffect(() => {
+    if (!installPrompt.canInstall && installHelp) setInstallHelp(false);
+  }, [installPrompt.canInstall, installHelp]);
 
   useEffect(() => {
     function onHashChange() {
@@ -190,12 +231,21 @@ function Book({ diary }: { diary: Diary }) {
   }, [screen]);
 
   useLayoutEffect(() => {
-    if (choosing || editor || !restoreTo.current) return;
+    if (choosing || editor || installHelp || !restoreTo.current) return;
     if (restoreTo.current.isConnected && !restoreTo.current.matches(":disabled"))
       restoreTo.current.focus({ preventScroll: true });
     else document.getElementById("diario")?.focus({ preventScroll: true });
     restoreTo.current = null;
-  }, [choosing, editor]);
+  }, [choosing, editor, installHelp]);
+
+  async function handleInstall() {
+    const trigger = document.activeElement as HTMLElement | null;
+    const outcome = await installPrompt.install();
+    if (outcome === "ios") {
+      restoreTo.current = trigger;
+      setInstallHelp(true);
+    }
+  }
 
   function navigate(next: Screen) {
     if (next === screen) return;
@@ -296,6 +346,7 @@ function Book({ diary }: { diary: Diary }) {
             setChoosing(true);
           }
         }}
+        onInstall={installPrompt.canInstall ? () => void handleInstall() : undefined}
         online={online}
         busy={busy}
       >
@@ -397,6 +448,17 @@ function Book({ diary }: { diary: Diary }) {
                 </div>
                 <ThemeToggle />
               </section>
+              {installPrompt.canInstall && (
+                <section className="settings-install" aria-labelledby="install-title">
+                  <div>
+                    <h2 id="install-title">Aplicativo</h2>
+                    <p>Adicione à tela inicial para abrir em tela cheia e acessar mais rápido.</p>
+                  </div>
+                  <button className="secondary" type="button" onClick={() => void handleInstall()}>
+                    <Icon name="download" /> Adicionar à tela inicial
+                  </button>
+                </section>
+              )}
               <section aria-labelledby="session-title">
                 <div>
                   <h2 id="session-title">Sessão</h2>
@@ -414,6 +476,7 @@ function Book({ diary }: { diary: Diary }) {
         </div>
       </AppShell>
       {choosing && !voiceDisabled && <ExpenseChoices choose={openEditor} close={() => setChoosing(false)} available={online && !busy} />}
+      {installHelp && <InstallInstructions close={() => setInstallHelp(false)} />}
       {editor && (
         <ExpenseEditor
           diary={diary}
