@@ -87,7 +87,7 @@ independentes. [Cabeçalhos do Fly Proxy](https://docs.fly.io/networking/request
 | --- | --- |
 | Guardrails | Regras dos hooks e proteção das migrações Flyway existentes na base do PR. |
 | API | Sessões e isolamento, cadastro e exclusão manual de categorias pessoais (`409` duplicada/em uso e `400` inexistente em gastos), filtros SQL em `GET /api/expenses`, cotas públicas de login e sessão, checagem de prontidão (`/readyz` com `200`, `503` sem PostgreSQL e `401` em `HEAD`), limites de gastos em centavos, repetição e rollback, contrato de voz restrito a categorias cadastradas com provedor simulado e reserva concorrente no PostgreSQL. |
-| PWA | Gestão de categorias pessoais em **Ajustes**, seleção estrita no editor manual e em rascunhos de voz, modo manual quando a voz está desativada (Início, **Novo gasto**, editor e atalho sem microfone), valores e períodos, edição e rascunhos, consulta offline e recuperação após falhas HTTP ou limite de sessão, logout e revogação de sessão na reconexão ou com falha na limpeza local. |
+| PWA | Gestão de categorias pessoais em **Ajustes**, instalação da PWA (**Adicionar à tela inicial** em **Ajustes** e na barra lateral desktop com prompt nativo, instruções iOS e ocultação em modo standalone), seleção estrita no editor manual e em rascunhos de voz, modo manual quando a voz está desativada (Início, **Novo gasto**, editor e atalho sem microfone), valores e períodos, edição e rascunhos, consulta offline e recuperação após falhas HTTP ou limite de sessão, logout e revogação de sessão na reconexão ou com falha na limpeza local. |
 | Imagem | Login, criação manual de categoria pessoal e registro de gasto persistidos, consulta offline e troca de conta no mesmo navegador com a aplicação empacotada. A checagem de prontidão `/readyz` acompanha a disponibilidade do PostgreSQL durante a pausa e a recuperação do banco. |
 | Recuperação sob demanda | Backup de dados fictícios, restauração em banco vazio, exclusão das sessões e teto de voz esgotado no mês UTC. |
 
@@ -109,6 +109,8 @@ antes da publicação. O ensaio pago de voz continua manual.
   filtra o histórico.
 - O tema segue a preferência do sistema até que a pessoa escolha claro ou escuro. A escolha fica
   salva no aparelho.
+- Quando a PWA ainda não está instalada, **Ajustes** (e a barra lateral no desktop) exibem
+  **Adicionar à tela inicial**, acionando o prompt nativo no Android ou instruções curtas no iOS.
 - Nas instalações que exibem atalhos no ícone da PWA, **Gravar gasto** abre a tela de voz.
   A captura começa ao tocar em **Gravar gasto**, inclusive quando a permissão já está
   concedida. É possível cancelar a gravação antes do envio. O rascunho segue para
