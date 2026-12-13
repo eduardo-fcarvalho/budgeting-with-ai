@@ -24,6 +24,7 @@ export function AppShell({
   screen,
   onNavigate,
   onNew,
+  onInstall,
   online,
   busy,
   children,
@@ -31,6 +32,7 @@ export function AppShell({
   screen: Screen;
   onNavigate: (screen: Screen) => void;
   onNew: () => void;
+  onInstall?: () => void;
   online: boolean;
   busy: boolean;
   children: ReactNode;
@@ -85,6 +87,16 @@ export function AppShell({
           </Fragment>
         ))}
         {create("desktop")}
+        {onInstall && (
+          <button
+            type="button"
+            className="shell-install-desktop"
+            onClick={onInstall}
+          >
+            <span className="shell-link-icon"><Icon name="download" /></span>
+            <span>Adicionar à tela inicial</span>
+          </button>
+        )}
       </nav>
       <main
         className="shell-content"

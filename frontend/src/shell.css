@@ -70,7 +70,8 @@
 
 .shell-status svg,
 .shell-link svg,
-.shell-new svg { flex: none; }
+.shell-new svg,
+.shell-install-desktop svg { flex: none; }
 
 .shell-content { padding-block: 0.5rem 2rem; }
 .shell-content :focus-visible { scroll-margin-bottom: var(--shell-nav-space); }
@@ -90,7 +91,8 @@
 }
 
 .shell-desktop-brand,
-.shell-new.shell-new-desktop { display: none; }
+.shell-new.shell-new-desktop,
+.shell-install-desktop { display: none; }
 
 .shell-link,
 .shell-new {
@@ -221,14 +223,44 @@
   }
 
   .shell-new.shell-new-desktop:hover:not(:disabled) { filter: brightness(0.95); }
+
+  .shell-install-desktop {
+    display: flex;
+    align-items: center;
+    justify-content: flex-start;
+    gap: 0.7rem;
+    min-width: 0;
+    min-height: 3rem;
+    margin-top: auto;
+    padding: 0.5rem 0.8rem;
+    border-radius: 0.9rem;
+    background: transparent;
+    color: var(--muted);
+    font-size: 0.875rem;
+    font-weight: 700;
+    line-height: 1.25;
+    text-align: start;
+    transition: background-color var(--fast, 120ms) var(--ease, ease-out),
+      color var(--fast, 120ms) var(--ease, ease-out),
+      transform var(--fast, 120ms) var(--ease, ease-out);
+  }
+
+  .shell-install-desktop:hover {
+    background: var(--soft);
+    color: var(--green);
+  }
+
+  .shell-install-desktop:active { transform: scale(0.96); }
 }
 
 @media (prefers-reduced-motion: reduce) {
   .shell-link,
   .shell-new,
+  .shell-install-desktop,
   .shell-link-icon,
   .shell-new-icon { transition: none; }
 
   .shell-link:active,
-  .shell-new:active:not(:disabled) { transform: none; }
+  .shell-new:active:not(:disabled),
+  .shell-install-desktop:active { transform: none; }
 }

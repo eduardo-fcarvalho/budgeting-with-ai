@@ -16,7 +16,9 @@ No celular, **Ajustes** gerencia as categorias pessoais (`POST` e `DELETE /api/c
 oferece registro manual e por voz com seleção restrita às categorias cadastradas. O painel mostra os totais
 por categoria pessoal no dia, semana, mês ou ano selecionado e permite filtrar o histórico na interface ou
 via `GET /api/expenses` (`from`, `to`, `category`, `q`, `minAmount`, `maxAmount`), mantendo a carga completa
-sem parâmetros para a cópia offline. O tema pode ser claro ou escuro.
+sem parâmetros para a cópia offline. O tema pode ser claro ou escuro. Quando a PWA ainda não está instalada,
+**Ajustes** (e a barra lateral no desktop) exibem **Adicionar à tela inicial**, com prompt nativo no Android
+e instruções curtas no iOS.
 
 ## Rodar o piloto
 

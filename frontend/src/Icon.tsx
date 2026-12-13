@@ -23,6 +23,7 @@ const paths = {
   logout: "M10 4H5v16h5m4-12 4 4-4 4m4-4H9",
   refresh: "M20 9a8 8 0 0 0-13.7-2L4 9m0-5v5h5m-5 6a8 8 0 0 0 13.7 2l2.3-2m0 5v-5h-5",
   search: "M16 10a6 6 0 1 1-12 0 6 6 0 0 1 12 0zm-1.8 4.2L20 20",
+  download: "M12 4v11m-4-4 4 4 4-4M5 19h14",
 } as const;
 
 export type IconName = keyof typeof paths;

@@ -1589,3 +1589,124 @@ test("reconexão após atalho offline redireciona para o editor manual quando a 
   await expect(manualEditor).toHaveCount(0);
   await expect(page.getByRole("dialog")).toHaveCount(0);
 });
+
+test("instalação da PWA no Android exibe o botão em Ajustes e na barra lateral desktop e oculta após aceitar", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await synchronizedDiary(page);
+
+  await page.getByRole("button", { name: "Ajustes" }).click();
+  await expect(page.getByRole("button", { name: "Adicionar à tela inicial" })).toHaveCount(0);
+
+  const prevented = await page.evaluate(() => {
+    window.installPromptCalls = 0;
+    const event = new Event("beforeinstallprompt", { cancelable: true });
+    event.prompt = async () => { window.installPromptCalls++; };
+    event.userChoice = Promise.resolve({ outcome: "accepted" });
+    window.dispatchEvent(event);
+    return event.defaultPrevented;
+  });
+  expect(prevented).toBe(true);
+
+  const nav = page.getByRole("navigation", { name: "Navegação principal" });
+  const main = page.getByRole("main");
+  const settingsInstall = main.getByRole("button", { name: "Adicionar à tela inicial" });
+  const sidebarInstall = nav.getByRole("button", { name: "Adicionar à tela inicial" });
+
+  await expect(settingsInstall).toBeVisible();
+  await expect(sidebarInstall).toBeHidden();
+  expect(await nav.locator("button:visible").count()).toBe(5);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
+
+  await page.setViewportSize({ width: 1280, height: 844 });
+  await expect(sidebarInstall).toBeVisible();
+  await expect(settingsInstall).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(1280);
+
+  await sidebarInstall.click();
+  await expect.poll(() => page.evaluate(() => window.installPromptCalls)).toBe(1);
+  await page.evaluate(() => window.dispatchEvent(new Event("appinstalled")));
+  await expect(page.getByRole("button", { name: "Adicionar à tela inicial" })).toHaveCount(0);
+  await expect(main.getByRole("heading", { name: "Aplicativo" })).toHaveCount(0);
+});
+
+test("instalação da PWA no iOS abre diálogo com instruções e restaura o foco ao fechar", async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(Navigator.prototype, "userAgent", {
+      get: () =>
+        "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1",
+    });
+    Object.defineProperty(Navigator.prototype, "standalone", { get: () => false });
+  });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await synchronizedDiary(page);
+
+  await page.getByRole("button", { name: "Ajustes" }).click();
+  const installButton = page.getByRole("main").getByRole("button", { name: "Adicionar à tela inicial" });
+  await expect(installButton).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
+
+  await installButton.click();
+  const dialog = page.getByRole("dialog", { name: "Adicionar à tela inicial" });
+  await expect(dialog).toBeVisible();
+  await expect(dialog).toContainText("Compartilhar");
+  await expect(dialog).toContainText("Adicionar à Tela de Início");
+  await dialog.getByRole("button", { name: "Fechar" }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(installButton).toBeFocused();
+
+  await installButton.click();
+  await expect(dialog).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(dialog).toHaveCount(0);
+  await expect(installButton).toBeFocused();
+});
+
+test("PWA já instalada em modo standalone não exibe o botão de instalação", async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    const originalMatchMedia = window.matchMedia.bind(window);
+    window.matchMedia = (query) => {
+      if (query === "(display-mode: standalone)") {
+        return {
+          matches: true,
+          media: query,
+          onchange: null,
+          addEventListener() {},
+          removeEventListener() {},
+          addListener() {},
+          removeListener() {},
+          dispatchEvent() { return false; },
+        };
+      }
+      return originalMatchMedia(query);
+    };
+    Object.defineProperty(Navigator.prototype, "userAgent", {
+      get: () =>
+        "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1",
+    });
+    Object.defineProperty(Navigator.prototype, "standalone", { get: () => true });
+  });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await synchronizedDiary(page);
+
+  await page.getByRole("button", { name: "Ajustes" }).click();
+  await page.evaluate(() => {
+    const event = new Event("beforeinstallprompt", { cancelable: true });
+    event.prompt = async () => {};
+    event.userChoice = Promise.resolve({ outcome: "accepted" });
+    window.dispatchEvent(event);
+  });
+  await expect(page.getByRole("button", { name: "Adicionar à tela inicial" })).toHaveCount(0);
+  await expect(page.getByRole("heading", { name: "Aplicativo" })).toHaveCount(0);
+
+  await page.setViewportSize({ width: 1280, height: 844 });
+  const nav = page.getByRole("navigation", { name: "Navegação principal" });
+  await expect(nav.getByRole("button", { name: "Adicionar à tela inicial" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Adicionar à tela inicial" })).toHaveCount(0);
+  await expect(page.getByRole("heading", { name: "Aplicativo" })).toHaveCount(0);
+});
