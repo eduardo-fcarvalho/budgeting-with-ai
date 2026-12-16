@@ -17,7 +17,7 @@ FROM eclipse-temurin:25-jre AS java-runtime
 
 FROM postgres:18-bookworm AS fly
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends age curl rclone tini \
+    && apt-get install -y --no-install-recommends age ca-certificates curl rclone tini \
     && rm -rf /var/lib/apt/lists/*
 COPY --from=java-runtime /opt/java/openjdk /opt/java/openjdk
 WORKDIR /app
