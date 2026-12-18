@@ -481,6 +481,22 @@ class DiaryTest {
         verify(connection).close();
     }
 
+    @Test void responsesIncludeHardenedSecurityHeadersWithoutHstsWhenInsecure() throws Exception {
+        var anonymous = new Browser(port, json);
+        var ready = anonymous.request("GET", "/readyz", "application/json", "", null);
+        assertThat(ready.statusCode()).isEqualTo(200);
+        assertThat(ready.headers().firstValue("Content-Security-Policy")).contains(
+                "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self'; "
+                + "connect-src 'self'; worker-src 'self'; manifest-src 'self'; media-src 'self'; "
+                + "object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'self'");
+        assertThat(ready.headers().firstValue("Referrer-Policy")).contains("no-referrer");
+        assertThat(ready.headers().firstValue("Permissions-Policy"))
+                .contains("microphone=(self), camera=(), geolocation=(), payment=()");
+        assertThat(ready.headers().firstValue("X-Frame-Options")).contains("DENY");
+        assertThat(ready.headers().firstValue("X-Content-Type-Options")).contains("nosniff");
+        assertThat(ready.headers().firstValue("Strict-Transport-Security")).isEmpty();
+    }
+
     private List<String> idsFrom(String body) {
         var array = json.readTree(body);
         var ids = new ArrayList<String>();

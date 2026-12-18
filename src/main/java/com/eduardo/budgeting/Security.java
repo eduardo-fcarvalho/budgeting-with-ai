@@ -12,6 +12,8 @@ import org.springframework.security.crypto.factory.PasswordEncoderFactories;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.authentication.HttpStatusEntryPoint;
+import org.springframework.security.web.header.writers.ReferrerPolicyHeaderWriter.ReferrerPolicy;
+import org.springframework.security.web.util.matcher.AnyRequestMatcher;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.session.jdbc.config.annotation.web.http.EnableJdbcHttpSession;
 
@@ -45,12 +47,29 @@ class Security {
             return cookie;
         }
 
-        @Bean SecurityFilterChain filterChain(HttpSecurity http) throws Exception {
+        @Bean SecurityFilterChain filterChain(
+                HttpSecurity http,
+                @Value("${server.servlet.session.cookie.secure}") boolean secure) throws Exception {
             return http.authorizeHttpRequests(r -> r.requestMatchers("/api/session").permitAll()
                             .requestMatchers(HttpMethod.GET, "/readyz").permitAll()
                             .requestMatchers("/api/**", "/v3/api-docs/**").authenticated()
                             .requestMatchers("/", "/index.html", "/assets/**", "/*.js", "/*.png", "/*.svg",
                                     "/*.webmanifest", "/*.json", "/error").permitAll().anyRequest().denyAll())
+                    .headers(h -> {
+                        h.contentSecurityPolicy(csp -> csp.policyDirectives(
+                                "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self'; "
+                                + "connect-src 'self'; worker-src 'self'; manifest-src 'self'; media-src 'self'; "
+                                + "object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'self'"));
+                        h.referrerPolicy(r -> r.policy(ReferrerPolicy.NO_REFERRER));
+                        h.permissionsPolicyHeader(p -> p.policy(
+                                "microphone=(self), camera=(), geolocation=(), payment=()"));
+                        if (secure) {
+                            h.httpStrictTransportSecurity(hsts -> hsts
+                                    .requestMatcher(AnyRequestMatcher.INSTANCE)
+                                    .includeSubDomains(true)
+                                    .maxAgeInSeconds(31536000));
+                        }
+                    })
                     .requestCache(c -> c.disable())
                     .formLogin(f -> f.loginProcessingUrl("/api/login")
                             .successHandler((req,res,auth) -> res.setStatus(204))
