@@ -30,10 +30,13 @@ async function confirmExpense(page, description, category) {
 }
 
 test("imagem do piloto persiste gastos e separa as contas no mesmo navegador", async ({ page, context }) => {
+  const cspViolations = [];
+  await page.exposeFunction("reportCspViolation", (violation) => {
+    cspViolations.push(violation);
+  });
   await page.addInitScript(() => {
-    window.__cspViolations = [];
     document.addEventListener("securitypolicyviolation", (event) => {
-      window.__cspViolations.push(`${event.violatedDirective}:${event.blockedURI}`);
+      window.reportCspViolation(`${event.violatedDirective}:${event.blockedURI}`);
     });
   });
   await page.clock.setFixedTime(new Date(2026, 2, 15, 12));
@@ -72,5 +75,5 @@ test("imagem do piloto persiste gastos e separa as contas no mesmo navegador", a
   await createCategory(page, "Leitura de teste");
   await page.getByRole("button", { name: "Início" }).click();
   await confirmExpense(page, "Livro fictício da segunda conta", "Leitura de teste");
-  expect(await page.evaluate(() => window.__cspViolations)).toEqual([]);
+  expect(cspViolations).toEqual([]);
 });
