@@ -6,7 +6,7 @@ O piloto está em avaliação local. Eduardo aprovou o visual do redesenho do Di
 A consulta do histórico durante falhas temporárias foi validada em navegador.
 O Diário confirma gastos salvos ou excluídos mesmo quando a atualização do histórico falha.
 As categorias pessoais passam a ser criadas e removidas manualmente antes do registro de gastos.
-O piloto limita as consultas de sessão e as tentativas de login.
+O piloto limita as consultas de sessão e as tentativas de login e aplica cabeçalhos HTTP de segurança (`CSP`, `HSTS`, `Referrer-Policy` e `Permissions-Policy`).
 A configuração do Fly.io verifica se o piloto consegue acessar o PostgreSQL.
 A validação nos dois celulares e a decisão de publicação seguem pendentes.
 Consulte o [registro do piloto](docs/versoes/piloto.md), o [briefing](docs/briefing.md) e a
