@@ -26,6 +26,11 @@ na avaliação local. O uso da PWA nos dois celulares ainda precisa ser validado
   O roteiro de recuperação tem scripts de backup e restauração.
 - Limites públicos de login e consulta de sessão aplicados antes de acessar o PostgreSQL.
   Durante o limite de sessão, a PWA permite consultar a cópia válida da mesma sessão.
+- Links temporários de convite de uso único gerados pela CLI (`--budget.invite=create`, padrão 7 dias,
+  `--budget.invite=revoke-all` para cancelar pendentes) com fragmento `/#convite=<token>` limpo em memória,
+  resgate público em `POST /api/invites/redeem` (CSRF e cota) e sessão/cookie `SESSION` estendidos para 90 dias
+  (`Max-Age=7776000`). [ADR 0007](../adr/0007-convite-temporario-e-sessao.md) ·
+  [Issue #44](https://github.com/eduardo-fcarvalho/budgeting-with-ai/issues/44)
 - O Diário confirma criações, edições e exclusões aceitas pelo servidor mesmo se a consulta seguinte falhar.
   Quando o histórico precisar sincronizar, **Tentar sincronizar** repete a consulta. [Card #12](https://github.com/eduardo-fcarvalho/budgeting-with-ai/issues/12)
 
@@ -65,6 +70,7 @@ na avaliação local. O uso da PWA nos dois celulares ainda precisa ser validado
 | --- | ---: | ---: | ---: |
 | `GET` e `HEAD /api/session` combinados | 30 | 60 | 10 minutos |
 | `POST /api/login` | 6 | 12 | 5 minutos |
+| `POST /api/invites/redeem` | 6 | 12 | 5 minutos |
 
 A primeira requisição admitida abre a janela da rota. O excesso recebe `429` com
 `Retry-After` em segundos até a renovação, `Cache-Control: no-store` e
@@ -86,10 +92,10 @@ independentes. [Cabeçalhos do Fly Proxy](https://docs.fly.io/networking/request
 | Verificação | O que cobre |
 | --- | --- |
 | Guardrails | Regras dos hooks e proteção das migrações Flyway existentes na base do PR. |
-| API | Sessões e isolamento, cabeçalhos HTTP de segurança (`CSP`, `HSTS` quando `COOKIE_SECURE=true`, `Referrer-Policy`, `Permissions-Policy`, `X-Frame-Options`), cadastro e exclusão manual de categorias pessoais (`409` duplicada/em uso e `400` inexistente em gastos), filtros SQL em `GET /api/expenses`, cotas públicas de login e sessão, checagem de prontidão (`/readyz` com `200`, `503` sem PostgreSQL e `401` em `HEAD`), limites de gastos em centavos, repetição e rollback, contrato de voz restrito a categorias cadastradas com provedor simulado e reserva concorrente no PostgreSQL. |
-| PWA | Gestão de categorias pessoais em **Ajustes**, instalação da PWA (**Adicionar à tela inicial** em **Ajustes** e na barra lateral desktop com prompt nativo, instruções iOS e ocultação em modo standalone), seleção estrita no editor manual e em rascunhos de voz, modo manual quando a voz está desativada (Início, **Novo gasto**, editor e atalho sem microfone), valores e períodos, edição e rascunhos, consulta offline e recuperação após falhas HTTP ou limite de sessão, logout e revogação de sessão na reconexão ou com falha na limpeza local. |
+| API | Sessões e isolamento (incluindo cookie `Max-Age=7776000`), convites temporários (`POST /api/invites/redeem` com CSRF e cota), cabeçalhos HTTP de segurança (`CSP`, `HSTS` quando `COOKIE_SECURE=true`, `Referrer-Policy`, `Permissions-Policy`, `X-Frame-Options`), cadastro e exclusão manual de categorias pessoais (`409` duplicada/em uso e `400` inexistente em gastos), filtros SQL em `GET /api/expenses`, cotas públicas de login e sessão, checagem de prontidão (`/readyz` com `200`, `503` sem PostgreSQL e `401` em `HEAD`), limites de gastos em centavos, repetição e rollback, contrato de voz restrito a categorias cadastradas com provedor simulado e reserva concorrente no PostgreSQL. |
+| PWA | Tela **Criar conta** aberta por `#convite=<token>` (com limpeza do fragmento da barra de endereços), gestão de categorias pessoais em **Ajustes**, instalação da PWA (**Adicionar à tela inicial** em **Ajustes** e na barra lateral desktop com prompt nativo, instruções iOS e ocultação em modo standalone), seleção estrita no editor manual e em rascunhos de voz, modo manual quando a voz está desativada (Início, **Novo gasto**, editor e atalho sem microfone), valores e períodos, edição e rascunhos, consulta offline e recuperação após falhas HTTP ou limite de sessão, logout e revogação de sessão na reconexão ou com falha na limpeza local. |
 | Imagem | Login, criação manual de categoria pessoal e registro de gasto persistidos, zero violações de CSP, consulta offline e troca de conta no mesmo navegador com a aplicação empacotada. A checagem de prontidão `/readyz` acompanha a disponibilidade do PostgreSQL durante a pausa e a recuperação do banco. |
-| Recuperação sob demanda | Backup de dados fictícios, restauração em banco vazio, exclusão das sessões e teto de voz esgotado no mês UTC. |
+| Recuperação sob demanda | Backup de dados fictícios, restauração em banco vazio, exclusão das sessões e dos convites (`invite`) e teto de voz esgotado no mês UTC. |
 
 Os quatro checks de PR devem estar verdes antes do merge. A recuperação sob demanda
 usa a mesma imagem com um banco de origem e outro de restauração, ambos descartáveis.
