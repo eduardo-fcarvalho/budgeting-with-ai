@@ -17,6 +17,7 @@ import org.springframework.ai.chat.metadata.Usage;
 import org.springframework.ai.content.Media;
 import org.springframework.ai.google.genai.GoogleGenAiChatModel;
 import org.springframework.ai.google.genai.GoogleGenAiChatOptions;
+import org.springframework.ai.google.genai.common.GoogleGenAiThinkingLevel;
 import org.springframework.ai.google.genai.metadata.GoogleGenAiUsage;
 import org.springframework.ai.google.genai.transcription.GoogleGenAiAudioTranscriptionOptions;
 import org.springframework.ai.google.genai.transcription.GoogleGenAiTranscriptionConnectionDetails;
@@ -116,7 +117,7 @@ class Voice {
                             .maxOutputTokens(512)
                             .responseMimeType("application/json")
                             .responseSchema(DRAFT_SCHEMA)
-                            .thinkingBudget(0)
+                            .thinkingLevel(GoogleGenAiThinkingLevel.MINIMAL)
                             .build())
                     .retryTemplate(noRetry)
                     .build());

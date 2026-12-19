@@ -63,7 +63,7 @@ Sem `GEMINI_API_KEY`, a sessão sinaliza a voz desativada e todos os pontos de e
 diretamente ao preenchimento manual, sem solicitar o microfone. Com a chave no servidor,
 a configuração inicial (`VOICE_PATH=direct`) usa `gemini-3.5-flash-lite` em chamada
 única multimodal (`audio/wav` inline), saída estruturada em JSON Schema e raciocínio
-desativado. O próprio servidor valida o cabeçalho PCM e o limite de 30 segundos.
+mínimo (`thinkingLevel=MINIMAL`). O próprio servidor valida o cabeçalho PCM e o limite de 30 segundos.
 `VOICE_PATH=transcription` seleciona o caminho em duas etapas para comparação, com
 `gemini-3.5-transcribe` (dica `pt-BR`) seguido de extração com `gemini-3.5-flash-lite`.
 

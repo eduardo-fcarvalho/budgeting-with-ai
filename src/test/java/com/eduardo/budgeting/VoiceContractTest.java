@@ -129,7 +129,8 @@ class VoiceContractTest {
                 .doesNotContain("proponha uma nova");
         assertThat(extractJson.at("/generationConfig/responseMimeType").asString()).isEqualTo("application/json");
         assertThat(extractJson.at("/generationConfig/maxOutputTokens").asInt()).isEqualTo(512);
-        assertThat(extractJson.at("/generationConfig/thinkingConfig/thinkingBudget").asInt()).isZero();
+        assertThat(extractJson.at("/generationConfig/thinkingConfig/thinkingLevel").asString()).isEqualTo("MINIMAL");
+        assertThat(extractJson.at("/generationConfig/thinkingConfig/thinkingBudget").isMissingNode()).isTrue();
         var extractSchema = extractJson.at("/generationConfig/responseJsonSchema/properties");
         assertThat(extractSchema.has("description")).isTrue();
         assertThat(extractSchema.has("amount")).isTrue();
@@ -144,7 +145,8 @@ class VoiceContractTest {
         assertThat(directInline.get("data").asString()).isEqualTo(base64Audio);
         assertThat(directJson.at("/generationConfig/responseMimeType").asString()).isEqualTo("application/json");
         assertThat(directJson.at("/generationConfig/maxOutputTokens").asInt()).isEqualTo(512);
-        assertThat(directJson.at("/generationConfig/thinkingConfig/thinkingBudget").asInt()).isZero();
+        assertThat(directJson.at("/generationConfig/thinkingConfig/thinkingLevel").asString()).isEqualTo("MINIMAL");
+        assertThat(directJson.at("/generationConfig/thinkingConfig/thinkingBudget").isMissingNode()).isTrue();
         var directSchema = directJson.at("/generationConfig/responseJsonSchema/properties");
         assertThat(directSchema.has("description")).isTrue();
         assertThat(directSchema.has("amount")).isTrue();
