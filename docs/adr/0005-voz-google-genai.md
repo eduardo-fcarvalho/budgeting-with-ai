@@ -12,7 +12,7 @@ A variável `VOICE_PATH` escolhe entre dois caminhos para propor um rascunho de
 gasto com descrição, valor em centavos, data e categoria pessoal. O padrão
 inicial é `direct`, com `gemini-3.5-flash-lite` recebendo o áudio `audio/wav`
 inline, saída estruturada por JSON Schema (`application/json`) e raciocínio
-(`thinking`) desativado, reservando 5.000 milionésimos de dólar (US$ 0,005) por
+mínimo (`thinkingLevel=MINIMAL`), reservando 5.000 milionésimos de dólar (US$ 0,005) por
 tentativa. O caminho `transcription` executa duas etapas para comparação:
 transcrição com `gemini-3.5-transcribe` (dica `pt-BR`) e extração com
 `gemini-3.5-flash-lite`, reservando 25.000 milionésimos de dólar (US$ 0,025).
@@ -23,4 +23,5 @@ reconcilia o custo real pela contagem de tokens de `Usage` nas etapas envolvidas
 em falha ou ausência de uso reportado, a reserva integral é mantida.
 `VoiceContractTest` verifica o formato das requisições, os modelos e a cobrança
 offline com servidor HTTP local. [Roteiro do piloto](../versoes/piloto.md#antes-da-publicação) ·
-[Issue #29](https://github.com/eduardo-fcarvalho/budgeting-with-ai/issues/29)
+[Issue #29](https://github.com/eduardo-fcarvalho/budgeting-with-ai/issues/29) ·
+[Issue #42](https://github.com/eduardo-fcarvalho/budgeting-with-ai/issues/42)
