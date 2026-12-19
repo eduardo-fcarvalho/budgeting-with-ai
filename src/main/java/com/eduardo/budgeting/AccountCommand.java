@@ -26,17 +26,29 @@ class AccountCommand implements ApplicationRunner {
         updateAccount(mode, email, password);
     }
 
-    private static String normalizeEmail(String input) {
+    static String normalizeEmail(String input) {
+        if (input == null) throw new IllegalArgumentException("E-mail inválido");
         String email = input.trim().toLowerCase(Locale.ROOT);
         if (email.length() > 254 || !email.matches("[^@\\s]+@[^@\\s]+\\.[^@\\s]+"))
             throw new IllegalArgumentException("E-mail inválido");
         return email;
     }
 
+    static void validatePassword(char[] password) {
+        if (password == null || password.length < 12
+                || new String(password).getBytes(java.nio.charset.StandardCharsets.UTF_8).length > 72)
+            throw new IllegalArgumentException("Use 12 caracteres ou mais e até 72 bytes.");
+    }
+
+    static void validatePassword(String password) {
+        if (password == null || password.length() < 12
+                || password.getBytes(java.nio.charset.StandardCharsets.UTF_8).length > 72)
+            throw new IllegalArgumentException("Use 12 caracteres ou mais e até 72 bytes.");
+    }
+
     void updateAccount(String mode, String email, char[] password) {
         try {
-            if (password.length < 12 || new String(password).getBytes(java.nio.charset.StandardCharsets.UTF_8).length > 72)
-                throw new IllegalArgumentException("Use 12 caracteres ou mais e até 72 bytes.");
+            validatePassword(password);
             String hash = passwords.encode(new String(password));
             if ("create".equals(mode)) {
                 int inserted = db.sql("insert into account(id,email,password_hash) values(?,?,?) on conflict (email) do nothing")

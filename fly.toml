@@ -12,6 +12,7 @@ swap_size_mb = 0
 
 [env]
   PORT = "8080"
+  PUBLIC_URL = "https://budgeting-eduardo-piloto.fly.dev"
 
 [http_service]
   internal_port = 8080

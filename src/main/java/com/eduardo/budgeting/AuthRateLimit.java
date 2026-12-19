@@ -23,6 +23,7 @@ import static java.util.concurrent.TimeUnit.*;
 final class AuthRateLimit extends OncePerRequestFilter implements Ordered {
     private final Window session = new Window(30, 60, MINUTES.toNanos(10));
     private final Window login = new Window(6, 12, MINUTES.toNanos(5));
+    private final Window invite = new Window(6, 12, MINUTES.toNanos(5));
     private final Set<InetAddress> trustedProxies;
     private final LongSupplier nanoTime;
 
@@ -46,6 +47,8 @@ final class AuthRateLimit extends OncePerRequestFilter implements Ordered {
             window = session;
         } else if (path.equals("/api/login") && method.equals("POST")) {
             window = login;
+        } else if (path.equals("/api/invites/redeem") && method.equals("POST")) {
+            window = invite;
         }
 
         long retryAfter = window == null ? 0 : window.admit(origin(request), nanoTime);
