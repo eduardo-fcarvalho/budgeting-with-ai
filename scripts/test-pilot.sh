@@ -101,9 +101,11 @@ values ('10000000-0000-4000-8000-000000000001', '20000000-0000-4000-8000-0000000
         'Gasto fictício', 4290, '2026-11-23', 'mercado');
 insert into spring_session values
     ('30000000-0000-4000-8000-000000000001', '30000000-0000-4000-8000-000000000002',
-     0, 0, 1209600, 9999999999999, '10000000-0000-4000-8000-000000000001');
+     0, 0, 7776000, 9999999999999, '10000000-0000-4000-8000-000000000001');
 insert into spring_session_attributes values
     ('30000000-0000-4000-8000-000000000001', 'fixture', '\x00');
+insert into invite (token_hash, expires_at)
+values (repeat('a', 64), now() + interval '7 days');
 insert into voice_budget (month, micro_usd)
 values (date_trunc('month', now() at time zone 'UTC')::date, 500);
 SQL
@@ -124,6 +126,8 @@ begin
     ) then raise exception 'Dados do diário divergiram após restaurar'; end if;
     if exists (select 1 from spring_session) or exists (select 1 from spring_session_attributes)
     then raise exception 'A restauração recuperou sessões antigas'; end if;
+    if exists (select 1 from invite)
+    then raise exception 'A restauração recuperou convites antigos'; end if;
     if (select micro_usd from voice_budget where month=date_trunc('month', now() at time zone 'UTC')::date)
        is distinct from 5000000
     then raise exception 'A voz ficou disponível após restaurar'; end if;

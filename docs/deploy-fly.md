@@ -84,6 +84,20 @@ flyctl ssh console --pty -C 'gosu 10001:10001 /opt/java/openjdk/bin/java -Xmx64m
 
 O comando solicita a senha com entrada oculta. Crie e valide uma conta por vez. Em cada celular, registre um gasto fictício, confira o histórico da própria conta e teste o acesso offline antes de registrar gastos reais. O Java e o PostgreSQL reiniciam juntos durante um deploy.
 
+Para gerar um link temporário de convite de uso único (com `PUBLIC_URL` configurado em `fly.toml`), rode:
+
+```bash
+flyctl ssh console --app budgeting-eduardo-piloto -C 'gosu 10001:10001 /opt/java/openjdk/bin/java -Xmx64m -jar /app/app.jar --spring.main.web-application-type=none --budget.invite=create'
+```
+
+Por padrão, o convite expira em 7 dias. Use `--budget.invite.days=N` (de 1 a 30) para ajustar a validade. Para cancelar todos os convites pendentes, execute:
+
+```bash
+flyctl ssh console --app budgeting-eduardo-piloto -C 'gosu 10001:10001 /opt/java/openjdk/bin/java -Xmx64m -jar /app/app.jar --spring.main.web-application-type=none --budget.invite=revoke-all'
+```
+
+[ADR 0007](adr/0007-convite-temporario-e-sessao.md)
+
 ## Conferir e recuperar backups
 
 Após o app responder, o agendador faz uma cópia por dia UTC. Se falhar, tenta de novo em 15 minutos. O log `Backup diário confirmado` registra o envio. Para testar uma cópia com as duas contas já criadas, rode um backup adicional com um nome distinto:
@@ -92,6 +106,6 @@ Após o app responder, o agendador faz uma cópia por dia UTC. Se falhar, tenta 
 flyctl ssh console -C '/app/backup-daily.sh validacao-inicial'
 ```
 
-Baixe `diario-validacao-inicial.dump.age` fora da máquina. Descriptografe com a chave de recuperação, use `scripts/restore.sh` em um PostgreSQL 18 vazio e confira as contas, os gastos e as categorias pessoais. Confira também se as sessões antigas ficaram fora da restauração. Depois do ensaio, apague a cópia de validação conforme a retenção do bucket. O [procedimento de recuperação](../README.md#deploy-e-recuperação) descreve a reserva de voz após uma restauração.
+Baixe `diario-validacao-inicial.dump.age` fora da máquina. Descriptografe com a chave de recuperação, use `scripts/restore.sh` em um PostgreSQL 18 vazio e confira as contas, os gastos e as categorias pessoais. Confira também se as sessões antigas (`spring_session`) e os convites (`invite`) ficaram fora da restauração. Depois do ensaio, apague a cópia de validação conforme a retenção do bucket. O [procedimento de recuperação](../README.md#deploy-e-recuperação) descreve a reserva de voz após uma restauração.
 
 No ensaio local com 512 MB, 0,5 vCPU e sem swap, o pico foi de 386,7 MB durante o uso simultâneo das duas contas e um backup. A cópia criptografada foi restaurada em um banco vazio, e as duas contas recuperaram os gastos após reiniciar. O ensaio usou um destino local para o backup e um provedor de voz simulado. Em um teste adicional, a criação interativa de duas contas, uma por vez, ficou abaixo de 512 MB.

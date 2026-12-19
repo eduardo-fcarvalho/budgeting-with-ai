@@ -508,10 +508,125 @@ function SyncStatus({ diary }: { diary: Diary }) {
   );
 }
 
+function consumeInviteFromHash(): string | null {
+  if (!location.hash.startsWith("#convite=")) return null;
+  const raw = location.hash.slice("#convite=".length);
+  history.replaceState(null, "", location.pathname + location.search);
+  try {
+    return decodeURIComponent(raw).trim() || null;
+  } catch {
+    return null;
+  }
+}
+
+function InviteSignup({
+  diary,
+  token,
+  onCancel,
+}: {
+  diary: Diary;
+  token: string;
+  onCancel: () => void;
+}) {
+  const [error, setError] = useState("");
+  async function submit(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    setError("");
+    const inputs = new FormData(e.currentTarget);
+    const email = String(inputs.get("email"));
+    const password = String(inputs.get("password"));
+    const confirmPassword = String(inputs.get("confirmPassword"));
+    if (password !== confirmPassword) {
+      setError("As senhas não conferem.");
+      return;
+    }
+    try {
+      await diary.redeemInvite(token, email, password);
+    } catch (err) {
+      setError(message(err));
+    }
+  }
+  return (
+    <main className="login">
+      <div className="login-panel">
+        <div className="heading">
+          <Brand />
+          <ThemeToggle />
+        </div>
+        <h1>Criar conta</h1>
+        <p>Convite de uso único. Escolha seu e-mail e uma senha de pelo menos 12 caracteres.</p>
+        <form onSubmit={submit}>
+          <label>
+            E-mail
+            <input
+              name="email"
+              type="email"
+              required
+              autoComplete="email"
+              autoCapitalize="none"
+            />
+          </label>
+          <label>
+            Senha
+            <input
+              name="password"
+              type="password"
+              required
+              minLength={12}
+              autoComplete="new-password"
+            />
+          </label>
+          <label>
+            Confirmar senha
+            <input
+              name="confirmPassword"
+              type="password"
+              required
+              minLength={12}
+              autoComplete="new-password"
+            />
+          </label>
+          <button type="submit" className="primary" disabled={diary.busy}>
+            Criar conta
+          </button>
+        </form>
+        {(error || diary.notice) && (
+          <p role="status">{error || diary.notice}</p>
+        )}
+        <button type="button" className="text" onClick={onCancel}>
+          Já tenho conta
+        </button>
+      </div>
+    </main>
+  );
+}
+
 function App() {
   const diary = useDiary();
-  return diary.marker && !diary.marker.pending ? (
-    <Book key={diary.marker.epoch} diary={diary} />
+  const authenticated = Boolean(diary.marker && !diary.marker.pending);
+  const [inviteToken, setInviteToken] = useState<string | null>(() => consumeInviteFromHash());
+
+  useEffect(() => {
+    if (authenticated && inviteToken) setInviteToken(null);
+  }, [authenticated, inviteToken]);
+
+  useEffect(() => {
+    function onHashChange() {
+      const next = consumeInviteFromHash();
+      if (next) setInviteToken(authenticated ? null : next);
+    }
+    addEventListener("hashchange", onHashChange);
+    return () => removeEventListener("hashchange", onHashChange);
+  }, [authenticated]);
+
+  return authenticated ? (
+    <Book key={diary.marker!.epoch} diary={diary} />
+  ) : inviteToken ? (
+    <InviteSignup
+      diary={diary}
+      token={inviteToken}
+      onCancel={() => setInviteToken(null)}
+    />
   ) : (
     <Login diary={diary} />
   );

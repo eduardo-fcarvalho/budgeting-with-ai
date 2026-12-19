@@ -281,6 +281,28 @@ export function useDiary() {
     });
     await refresh();
   }
+  async function redeemInvite(token: string, email: string, password: string) {
+    await task(async () => {
+      const active = current();
+      if (active?.pending)
+        throw new Error("Reconecte e sincronize a saída antes de entrar.");
+      const session = await api<Session>("session");
+      assertCurrent(active);
+      if (session.user)
+        throw new Error(
+          "Há uma sessão ativa. Atualize a página antes de entrar.",
+        );
+      await api("invites/redeem", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "X-CSRF-TOKEN": session.csrf,
+        },
+        body: JSON.stringify({ token, email, password }),
+      });
+    });
+    await login(email, password);
+  }
   async function logout() {
     const active = markerRef.current;
     if (!active) return;
@@ -402,7 +424,7 @@ export function useDiary() {
     );
   }
   return {
-    marker, data, busy, online, voice, notice, refresh, retrySync, login, logout, mutate,
+    marker, data, busy, online, voice, notice, refresh, retrySync, login, redeemInvite, logout, mutate,
     saveExpense, deleteExpense, createCategory, deleteCategory,
     syncFailed: notice === pendingSyncNotice,
   };

@@ -6,11 +6,12 @@ O piloto está em avaliação local. Eduardo aprovou o visual do redesenho do Di
 A consulta do histórico durante falhas temporárias foi validada em navegador.
 O Diário confirma gastos salvos ou excluídos mesmo quando a atualização do histórico falha.
 As categorias pessoais passam a ser criadas e removidas manualmente antes do registro de gastos.
-O piloto limita as consultas de sessão e as tentativas de login e aplica cabeçalhos HTTP de segurança (`CSP`, `HSTS`, `Referrer-Policy` e `Permissions-Policy`).
+O piloto limita as consultas de sessão e as tentativas de login, gera convites temporários via CLI, mantém a sessão logada por 90 dias e aplica cabeçalhos HTTP de segurança (`CSP`, `HSTS`, `Referrer-Policy` e `Permissions-Policy`).
 A configuração do Fly.io verifica se o piloto consegue acessar o PostgreSQL.
 A validação nos dois celulares e a decisão de publicação seguem pendentes.
-Consulte o [registro do piloto](docs/versoes/piloto.md), o [briefing](docs/briefing.md) e a
-[decisão sobre categorias manuais e filtros](docs/adr/0006-categorias-manuais-e-filtros.md).
+Consulte o [registro do piloto](docs/versoes/piloto.md), o [briefing](docs/briefing.md), a
+[decisão sobre categorias manuais e filtros](docs/adr/0006-categorias-manuais-e-filtros.md) e a
+[decisão sobre convite temporário e sessão](docs/adr/0007-convite-temporario-e-sessao.md).
 
 No celular, **Ajustes** gerencia as categorias pessoais (`POST` e `DELETE /api/categories`) e **Novo gasto**
 oferece registro manual e por voz com seleção restrita às categorias cadastradas. O painel mostra os totais
@@ -32,7 +33,11 @@ A [PoC e seu Compose MySQL](poc/README.md) estão preservados com a documentaç�
 Para criar cada conta, execute no terminal
 `docker compose exec app java -jar /app/app.jar --spring.main.web-application-type=none --budget.account=create`.
 O comando solicita e-mail e senha com entrada de senha oculta. Use `--budget.account=reset`
-para redefinir a senha e revogar as sessões no servidor. Sem conexão ou durante falhas temporárias
+para redefinir a senha e revogar as sessões no servidor. Para gerar um link temporário de convite
+de uso único (válido por 7 dias por padrão), use `--budget.invite=create`; para cancelar os
+convites pendentes, use `--budget.invite=revoke-all` ([ADR 0007](docs/adr/0007-convite-temporario-e-sessao.md)).
+A sessão autenticada dura 90 dias e é revogada imediatamente no logout ou no reset da senha.
+Sem conexão ou durante falhas temporárias
 do servidor, a cópia já sincronizada permanece disponível para consulta enquanto o aparelho mantiver
 a sessão local. Use **Atualizar** quando o serviço voltar.
 Ao tocar em **Sair**, o histórico some de todas as abas. Com conexão, a sessão é
@@ -108,7 +113,7 @@ Rode `scripts/backup.sh /caminho/novo/piloto.dump`. Agende diariamente na hosped
 escolhida e envie a cópia criptografada ao armazenamento externo; a chave de recuperação
 deve ficar disponível fora do servidor. Para testar a recuperação, crie um banco vazio,
 aponte as variáveis para esse banco e execute `scripts/restore.sh /caminho/piloto.dump`.
-Confira contas, categorias e gastos antes de trocar a conexão da aplicação. Sessões antigas ficam fora do dump.
+Confira contas, categorias e gastos antes de trocar a conexão da aplicação. Sessões antigas e convites (`invite`) ficam fora do dump.
 
 A restauração encerra o orçamento de voz do mês UTC em curso, pois o dump pode anteceder
 chamadas já cobradas. O diário manual continua disponível e o orçamento volta no primeiro dia do mês seguinte.

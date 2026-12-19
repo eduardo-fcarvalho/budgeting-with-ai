@@ -18,6 +18,10 @@ export class HttpError extends Error {
       "category-already-exists": "Essa categoria pessoal já existe.",
       "category-in-use": "Não é possível excluir uma categoria pessoal que possui gastos.",
       "category-not-found": "Selecione uma categoria pessoal cadastrada.",
+      "invite-invalid": "Este link de convite é inválido, expirou ou já foi usado.",
+      "email-already-exists": "Já existe uma conta cadastrada com este e-mail.",
+      "invalid-email": "Informe um e-mail válido.",
+      "invalid-password": "Use uma senha com pelo menos 12 caracteres.",
     };
     super(authRateLimited
       ? "Muitas solicitações. Aguarde e tente novamente."

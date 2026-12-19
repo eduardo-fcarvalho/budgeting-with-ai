@@ -89,12 +89,36 @@ class AuthRateLimitTest {
         assertThat(login(fresh, "192.0.2.10", "198.51.100.1").getStatus()).isEqualTo(200);
     }
 
+    @Test void inviteRedeemEnforcesIndependentIpAndGlobalQuotas() throws Exception {
+        time.set(Duration.ofMinutes(1).toNanos());
+        for (int i = 0; i < 6; i++) {
+            assertThat(invite(filter, "192.0.2.1").getStatus()).isEqualTo(200);
+        }
+        var limited = invite(filter, "192.0.2.1");
+        assertThat(limited.getStatus()).isEqualTo(429);
+        assertThat(limited.getHeader("Retry-After")).isEqualTo("300");
+        assertThat(limited.getHeader("Cache-Control")).isEqualTo("no-store");
+        assertThat(limited.getHeader("X-Budgeting-Error")).isEqualTo("auth-rate-limited");
+        // Login quota remains independent.
+        assertThat(login(filter, "192.0.2.1").getStatus()).isEqualTo(200);
+        for (int i = 0; i < 6; i++) {
+            assertThat(invite(filter, "192.0.2.2").getStatus()).isEqualTo(200);
+        }
+        assertThat(invite(filter, "192.0.2.3").getStatus()).isEqualTo(429);
+        time.addAndGet(Duration.ofMinutes(5).toNanos());
+        assertThat(invite(filter, "192.0.2.1").getStatus()).isEqualTo(200);
+    }
+
     private static MockHttpServletResponse session(AuthRateLimit filter, String ip) throws Exception {
         return request(filter, "GET", "/api/session", ip);
     }
 
     private static MockHttpServletResponse login(AuthRateLimit filter, String ip, String... headers) throws Exception {
         return request(filter, "POST", "/api/login", ip, headers);
+    }
+
+    private static MockHttpServletResponse invite(AuthRateLimit filter, String ip, String... headers) throws Exception {
+        return request(filter, "POST", "/api/invites/redeem", ip, headers);
     }
 
     private static MockHttpServletResponse request(AuthRateLimit filter, String method, String path, String ip,

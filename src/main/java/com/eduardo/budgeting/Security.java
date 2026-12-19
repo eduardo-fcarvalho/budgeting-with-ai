@@ -33,7 +33,7 @@ class Security {
 
     @Configuration
     @ConditionalOnWebApplication
-    @EnableJdbcHttpSession(maxInactiveIntervalInSeconds = 1209600)
+    @EnableJdbcHttpSession(maxInactiveIntervalInSeconds = 7776000)
     static class Web {
         @Bean AuthRateLimit authRateLimit(@Value("${budget.auth.trusted-proxies}") String trustedProxies) {
             return new AuthRateLimit(trustedProxies, System::nanoTime);
@@ -44,6 +44,7 @@ class Security {
             var cookie = new org.springframework.session.web.http.DefaultCookieSerializer();
             cookie.setUseSecureCookie(secure);
             cookie.setSameSite("Strict");
+            cookie.setCookieMaxAge(7776000);
             return cookie;
         }
 
@@ -51,6 +52,7 @@ class Security {
                 HttpSecurity http,
                 @Value("${server.servlet.session.cookie.secure}") boolean secure) throws Exception {
             return http.authorizeHttpRequests(r -> r.requestMatchers("/api/session").permitAll()
+                            .requestMatchers(HttpMethod.POST, "/api/invites/redeem").permitAll()
                             .requestMatchers(HttpMethod.GET, "/readyz").permitAll()
                             .requestMatchers("/api/**", "/v3/api-docs/**").authenticated()
                             .requestMatchers("/", "/index.html", "/assets/**", "/*.js", "/*.png", "/*.svg",

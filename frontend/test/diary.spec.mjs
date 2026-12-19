@@ -6,6 +6,7 @@ import { extname } from "node:path";
 const profiles = new Map();
 const accountCategories = new Map();
 const readFailures = new Map();
+const validInvites = new Set();
 const loginPassword = "somente-teste";
 const authRateLimitHeaders = {
   "Cache-Control": "no-store",
@@ -14,6 +15,7 @@ const authRateLimitHeaders = {
 };
 let account = null;
 let voiceEnabled = true;
+let lastInviteRedeem = null;
 let server;
 let url;
 let shellRevision = "";
@@ -52,6 +54,36 @@ test.beforeAll(async () => {
         if (!profiles.has(account)) profiles.set(account, new Map());
         if (!accountCategories.has(account)) accountCategories.set(account, new Set());
         return send({});
+      }
+      if (path === "/api/invites/redeem" && req.method === "POST") {
+        const parsed = body ? JSON.parse(body) : {};
+        lastInviteRedeem = {
+          csrf: req.headers["x-csrf-token"],
+          body: parsed,
+        };
+        const token = typeof parsed?.token === "string" ? parsed.token : "";
+        const email = typeof parsed?.email === "string" ? parsed.email.trim() : "";
+        const password = typeof parsed?.password === "string" ? parsed.password : "";
+        if (!token || !validInvites.has(token)) {
+          res.setHeader("X-Budgeting-Error", "invite-invalid");
+          return send({}, 400);
+        }
+        if (!email || !email.includes("@")) {
+          res.setHeader("X-Budgeting-Error", "invalid-email");
+          return send({}, 400);
+        }
+        if (password.length < 12) {
+          res.setHeader("X-Budgeting-Error", "invalid-password");
+          return send({}, 400);
+        }
+        if (profiles.has(email)) {
+          res.setHeader("X-Budgeting-Error", "email-already-exists");
+          return send({}, 409);
+        }
+        validInvites.delete(token);
+        profiles.set(email, new Map());
+        accountCategories.set(email, new Set());
+        return send({ email }, 201);
       }
       if (path === "/api/logout") {
         account = null;
@@ -159,6 +191,8 @@ test.afterEach(() => {
   account = null;
   voiceEnabled = true;
   readFailures.clear();
+  validInvites.clear();
+  lastInviteRedeem = null;
 });
 test.afterAll(async () => {
   await new Promise((resolve) => server.close(resolve));
@@ -1709,4 +1743,92 @@ test("PWA já instalada em modo standalone não exibe o botão de instalação",
   await expect(nav.getByRole("button", { name: "Adicionar à tela inicial" })).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Adicionar à tela inicial" })).toHaveCount(0);
   await expect(page.getByRole("heading", { name: "Aplicativo" })).toHaveCount(0);
+});
+
+async function fillInviteForm(page, email, password, confirmPassword = password) {
+  await page.getByLabel("E-mail").evaluate((field, value) => { field.value = value; }, email);
+  await page.getByLabel("Senha", { exact: true }).evaluate((field, value) => { field.value = value; }, password);
+  await page.getByLabel("Confirmar senha").evaluate((field, value) => { field.value = value; }, confirmPassword);
+}
+
+test("convite na hash limpa a URL e exibe Criar conta", async ({ page }) => {
+  await page.goto(url + "/#convite=tok123");
+  await expect(page.getByRole("heading", { name: "Criar conta" })).toBeVisible();
+  expect(await page.evaluate(() => location.hash)).toBe("");
+  await expect(page).toHaveURL(url + "/");
+  await expect(page.getByRole("button", { name: "Já tenho conta" })).toBeVisible();
+});
+
+test("convite com senhas diferentes mostra erro sem enviar resgate", async ({ page }) => {
+  let redeemCalls = 0;
+  page.on("request", (request) => {
+    if (request.url() === url + "/api/invites/redeem") redeemCalls++;
+  });
+  await page.goto(url + "/#convite=tok123");
+  await expect(page.getByRole("heading", { name: "Criar conta" })).toBeVisible();
+  await fillInviteForm(page, "convidada-divergente@example.test", "senha-ficticia-1", "senha-ficticia-2");
+  await page.getByRole("button", { name: "Criar conta" }).click();
+  await expect(page.getByRole("status")).toHaveText("As senhas não conferem.");
+  expect(redeemCalls).toBe(0);
+});
+
+test("convite válido envia resgate com CSRF e autentica automaticamente", async ({ page }) => {
+  const email = "convidada-nova@example.test";
+  const password = "senha-ficticia-12";
+  validInvites.add("tok123");
+  profiles.delete(email);
+  accountCategories.delete(email);
+
+  await page.goto(url + "/#convite=tok123");
+  await expect(page.getByRole("heading", { name: "Criar conta" })).toBeVisible();
+  expect(await page.evaluate(() => location.hash)).toBe("");
+  await fillInviteForm(page, email, password);
+
+  const redeemed = page.waitForResponse((response) =>
+    response.url() === url + "/api/invites/redeem" && response.status() === 201,
+  );
+  await page.getByRole("button", { name: "Criar conta" }).click();
+  await redeemed;
+
+  expect(lastInviteRedeem).toEqual({
+    csrf: "fixture",
+    body: { token: "tok123", email, password },
+  });
+  await expect(page.getByRole("heading", { name: "Meus gastos" })).toBeVisible();
+  expect(account).toBe(email);
+});
+
+test("convite inválido exibe mensagem amigável e mantém acesso ao login", async ({ page }) => {
+  await page.goto(url + "/#convite=invalido");
+  await expect(page.getByRole("heading", { name: "Criar conta" })).toBeVisible();
+  await fillInviteForm(page, "convidada-invalida@example.test", "senha-ficticia-12");
+
+  const rejected = page.waitForResponse((response) =>
+    response.url() === url + "/api/invites/redeem" && response.status() === 400,
+  );
+  await page.getByRole("button", { name: "Criar conta" }).click();
+  expect((await rejected).headers()["x-budgeting-error"]).toBe("invite-invalid");
+  await expect(page.getByRole("status")).toHaveText(
+    "Este link de convite é inválido, expirou ou já foi usado.",
+  );
+  const existingAccount = page.getByRole("button", { name: "Já tenho conta" });
+  await expect(existingAccount).toBeVisible();
+  await existingAccount.click();
+  await expect(page.getByRole("heading", { name: "Entrar" })).toBeVisible();
+});
+
+test("usuário autenticado que abre link de convite permanece no diário sem resgatar", async ({ page }) => {
+  const { saved, email } = await synchronizedDiary(page);
+  let redeemCalls = 0;
+  page.on("request", (request) => {
+    if (request.url() === url + "/api/invites/redeem") redeemCalls++;
+  });
+
+  await page.goto(url + "/#convite=tok123");
+  await expect(page.getByRole("heading", { name: "Meus gastos" })).toBeVisible();
+  await expect(saved).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Criar conta" })).toHaveCount(0);
+  expect(await page.evaluate(() => location.hash)).toBe("");
+  expect(redeemCalls).toBe(0);
+  expect(account).toBe(email);
 });
