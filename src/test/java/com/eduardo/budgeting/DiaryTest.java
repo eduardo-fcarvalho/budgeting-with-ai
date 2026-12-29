@@ -118,7 +118,7 @@ class DiaryTest {
         var anonymous = new Browser(port, json);
         UUID first=UUID.randomUUID(), second=UUID.randomUUID(), entry=UUID.randomUUID();
         String url="/api/expenses", item=url+"/"+entry;
-        String expense=json.writeValueAsString(new Expenses.Expense(entry,"Almoço",4290L,LocalDate.now(),"Restaurantes"));
+        String expense=json.writeValueAsString(new Expenses.Expense(entry,"Almoço",4290L,LocalDate.now(),"Restaurantes",PaymentMethod.pix));
         assertThat(anonymous.request("GET",url,"application/json","",null).statusCode()).isEqualTo(401);
         var a = login(first);
         var b = login(second);
@@ -159,7 +159,7 @@ class DiaryTest {
         var browser = login(UUID.randomUUID());
         createCategory(browser, "Mercado");
         String body = json.writeValueAsString(new Expenses.Expense(
-                UUID.randomUUID(), description, 100L, LocalDate.now(), "Mercado"));
+                UUID.randomUUID(), description, 100L, LocalDate.now(), "Mercado", PaymentMethod.debit));
         assertThat(browser.request("POST", "/api/expenses", "application/json", body, null).statusCode())
                 .isEqualTo(201);
         return browser.read("/api/expenses");
@@ -245,7 +245,7 @@ class DiaryTest {
     void invalidAmountsDoNotCreateExpensesOrCategories(long amount) throws Exception {
         var browser = login(UUID.randomUUID());
         String body = json.writeValueAsString(
-                new Expenses.Expense(UUID.randomUUID(), "Gasto fictício", amount, LocalDate.now(), "Mercado"));
+                new Expenses.Expense(UUID.randomUUID(), "Gasto fictício", amount, LocalDate.now(), "Mercado", PaymentMethod.cash));
         assertThat(browser.request("POST", "/api/expenses", "application/json", body, null).statusCode())
                 .isEqualTo(400);
         assertThat(browser.read("/api/expenses")).isEqualTo("[]");
@@ -258,8 +258,8 @@ class DiaryTest {
         createCategory(browser, "Outro");
         UUID id = UUID.randomUUID();
         LocalDate date = LocalDate.now();
-        String original = json.writeValueAsString(new Expenses.Expense(id, "Gasto fictício", 4290L, date, "Mercado"));
-        String conflict = json.writeValueAsString(new Expenses.Expense(id, "Gasto alterado", 5000L, date, "Outro"));
+        String original = json.writeValueAsString(new Expenses.Expense(id, "Gasto fictício", 4290L, date, "Mercado", PaymentMethod.pix));
+        String conflict = json.writeValueAsString(new Expenses.Expense(id, "Gasto alterado", 5000L, date, "Outro", PaymentMethod.pix));
 
         assertThat(browser.request("POST", "/api/expenses", "application/json", original, null).statusCode())
                 .isEqualTo(201);
@@ -309,7 +309,7 @@ class DiaryTest {
 
         UUID expenseId = UUID.randomUUID();
         String expense = json.writeValueAsString(
-                new Expenses.Expense(expenseId, "Compra fictícia", 2500L, LocalDate.now(), "Mercado"));
+                new Expenses.Expense(expenseId, "Compra fictícia", 2500L, LocalDate.now(), "Mercado", PaymentMethod.pix));
         assertThat(a.request("POST", "/api/expenses", "application/json", expense, null).statusCode()).isEqualTo(201);
 
         var inUse = a.request("DELETE", "/api/categories/Mercado", "application/json", "", null);
@@ -342,19 +342,19 @@ class DiaryTest {
         UUID id = UUID.randomUUID();
         LocalDate date = LocalDate.now();
         String missingCreate = json.writeValueAsString(
-                new Expenses.Expense(id, "Sem categoria", 1000L, date, "Inexistente"));
+                new Expenses.Expense(id, "Sem categoria", 1000L, date, "Inexistente", PaymentMethod.pix));
         var resMissingCreate = a.request("POST", "/api/expenses", "application/json", missingCreate, null);
         assertThat(resMissingCreate.statusCode()).isEqualTo(400);
         assertThat(resMissingCreate.headers().firstValue("X-Budgeting-Error")).contains("category-not-found");
 
         String otherAccountCreate = json.writeValueAsString(
-                new Expenses.Expense(id, "De outra conta", 1000L, date, "Privada"));
+                new Expenses.Expense(id, "De outra conta", 1000L, date, "Privada", PaymentMethod.pix));
         var resOtherCreate = a.request("POST", "/api/expenses", "application/json", otherAccountCreate, null);
         assertThat(resOtherCreate.statusCode()).isEqualTo(400);
         assertThat(resOtherCreate.headers().firstValue("X-Budgeting-Error")).contains("category-not-found");
         assertThat(a.read("/api/expenses")).isEqualTo("[]");
 
-        String valid = json.writeValueAsString(new Expenses.Expense(id, "Gasto válido", 1000L, date, "Mercado"));
+        String valid = json.writeValueAsString(new Expenses.Expense(id, "Gasto válido", 1000L, date, "Mercado", PaymentMethod.pix));
         assertThat(a.request("POST", "/api/expenses", "application/json", valid, null).statusCode()).isEqualTo(201);
 
         var resMissingEdit = a.request("PUT", "/api/expenses/" + id, "application/json", missingCreate, null);
@@ -378,16 +378,16 @@ class DiaryTest {
         createCategory(a, "Saúde");
         createCategory(b, "Mercado");
 
-        var e1 = new Expenses.Expense(UUID.randomUUID(), "Café 50% forte", 1500L, LocalDate.of(2026, 11, 10), "Mercado");
-        var e2 = new Expenses.Expense(UUID.randomUUID(), "Almoço 500 item_1", 4290L, LocalDate.of(2026, 11, 15), "Restaurantes");
-        var e3 = new Expenses.Expense(UUID.randomUUID(), "Compra c\\barra", 8000L, LocalDate.of(2026, 11, 20), "Mercado");
-        var e4 = new Expenses.Expense(UUID.randomUUID(), "Consulta itemX1", 20000L, LocalDate.of(2026, 11, 25), "Saúde");
+        var e1 = new Expenses.Expense(UUID.randomUUID(), "Café 50% forte", 1500L, LocalDate.of(2026, 11, 10), "Mercado", PaymentMethod.pix);
+        var e2 = new Expenses.Expense(UUID.randomUUID(), "Almoço 500 item_1", 4290L, LocalDate.of(2026, 11, 15), "Restaurantes", PaymentMethod.debit);
+        var e3 = new Expenses.Expense(UUID.randomUUID(), "Compra c\\barra", 8000L, LocalDate.of(2026, 11, 20), "Mercado", PaymentMethod.credit);
+        var e4 = new Expenses.Expense(UUID.randomUUID(), "Consulta itemX1", 20000L, LocalDate.of(2026, 11, 25), "Saúde", PaymentMethod.cash);
         for (var e : List.of(e1, e2, e3, e4)) {
             assertThat(a.request("POST", "/api/expenses", "application/json", json.writeValueAsString(e), null)
                     .statusCode()).isEqualTo(201);
         }
         var bExpense = new Expenses.Expense(
-                UUID.randomUUID(), "Café 50% outro", 1500L, LocalDate.of(2026, 11, 15), "Mercado");
+                UUID.randomUUID(), "Café 50% outro", 1500L, LocalDate.of(2026, 11, 15), "Mercado", PaymentMethod.pix);
         assertThat(b.request("POST", "/api/expenses", "application/json", json.writeValueAsString(bExpense), null)
                 .statusCode()).isEqualTo(201);
 
@@ -419,6 +419,16 @@ class DiaryTest {
                 .containsExactly(e2.id().toString(), e1.id().toString());
         assertThat(idsFrom(a.read("/api/expenses?from=2026-11-10&to=2026-11-20&category=mercado&q=compra&minAmount=5000&maxAmount=9000")))
                 .containsExactly(e3.id().toString());
+        assertThat(idsFrom(a.read("/api/expenses?paymentMethod=pix")))
+                .containsExactly(e1.id().toString());
+        assertThat(idsFrom(a.read("/api/expenses?paymentMethod=debit")))
+                .containsExactly(e2.id().toString());
+        assertThat(idsFrom(a.read("/api/expenses?paymentMethod=credit")))
+                .containsExactly(e3.id().toString());
+        assertThat(idsFrom(a.read("/api/expenses?paymentMethod=cash")))
+                .containsExactly(e4.id().toString());
+        assertThat(a.request("GET", "/api/expenses?paymentMethod=invalido", "application/json", "", null).statusCode())
+                .isEqualTo(400);
         assertThat(idsFrom(b.read("/api/expenses?category=Mercado")))
                 .containsExactly(bExpense.id().toString());
 
@@ -504,17 +514,18 @@ class DiaryTest {
 
         UUID exactGroup = UUID.randomUUID();
         String exactBody = json.writeValueAsString(new Expenses.InstallmentInput(
-                exactGroup, "Tênis fictício (crédito)", 30000L, LocalDate.of(2026, 2, 10), "Roupas", 3));
+                exactGroup, "Tênis fictício", 30000L, LocalDate.of(2026, 2, 10), "Roupas", PaymentMethod.credit, 3));
         var exactRes = browser.request("POST", "/api/expenses/installments", "application/json", exactBody, null);
         assertThat(exactRes.statusCode()).isEqualTo(201);
         var exactSaved = json.readTree(exactRes.body());
         assertThat(exactSaved.size()).isEqualTo(3);
         for (int i = 0; i < 3; i++) {
             var item = exactSaved.get(i);
-            assertThat(item.get("description").asString()).isEqualTo("Tênis fictício (crédito)");
+            assertThat(item.get("description").asString()).isEqualTo("Tênis fictício");
             assertThat(item.get("amount").asLong()).isEqualTo(10000L);
             assertThat(item.get("date").asString()).isEqualTo(LocalDate.of(2026, 2 + i, 10).toString());
             assertThat(item.get("category").asString()).isEqualTo("Roupas");
+            assertThat(item.get("paymentMethod").asString()).isEqualTo("credit");
             assertThat(item.get("installmentGroup").asString()).isEqualTo(exactGroup.toString());
             assertThat(item.get("installmentNumber").asInt()).isEqualTo(i + 1);
             assertThat(item.get("installmentTotal").asInt()).isEqualTo(3);
@@ -522,7 +533,7 @@ class DiaryTest {
 
         UUID remainderGroup = UUID.randomUUID();
         String remainderBody = json.writeValueAsString(new Expenses.InstallmentInput(
-                remainderGroup, "Fone fictício (crédito)", 10000L, LocalDate.of(2026, 1, 31), "Eletrônicos", 3));
+                remainderGroup, "Fone fictício", 10000L, LocalDate.of(2026, 1, 31), "Eletrônicos", PaymentMethod.credit, 3));
         var remainderRes = browser.request("POST", "/api/expenses/installments", "application/json", remainderBody, null);
         assertThat(remainderRes.statusCode()).isEqualTo(201);
         var remainderSaved = json.readTree(remainderRes.body());
@@ -553,7 +564,7 @@ class DiaryTest {
         UUID groupId = UUID.randomUUID();
         LocalDate date = LocalDate.of(2026, 3, 15);
         String original = json.writeValueAsString(new Expenses.InstallmentInput(
-                groupId, "Jaqueta fictícia (crédito)", 30000L, date, "Roupas", 3));
+                groupId, "Jaqueta fictícia", 30000L, date, "Roupas", PaymentMethod.credit, 3));
         var first = browser.request("POST", "/api/expenses/installments", "application/json", original, null);
         var retry = browser.request("POST", "/api/expenses/installments", "application/json", original, null);
         assertThat(first.statusCode()).isEqualTo(201);
@@ -561,9 +572,9 @@ class DiaryTest {
         assertThat(json.readTree(browser.read("/api/expenses")).size()).isEqualTo(3);
 
         String differentPayload = json.writeValueAsString(new Expenses.InstallmentInput(
-                groupId, "Jaqueta alterada", 35000L, date, "Outro", 3));
+                groupId, "Jaqueta alterada", 35000L, date, "Outro", PaymentMethod.credit, 3));
         String differentCount = json.writeValueAsString(new Expenses.InstallmentInput(
-                groupId, "Jaqueta fictícia (crédito)", 30000L, date, "Roupas", 2));
+                groupId, "Jaqueta fictícia", 30000L, date, "Roupas", PaymentMethod.credit, 2));
         for (String conflictBody : List.of(differentPayload, differentCount)) {
             var conflict = browser.request("POST", "/api/expenses/installments", "application/json", conflictBody, null);
             assertThat(conflict.statusCode()).isEqualTo(409);
@@ -573,9 +584,10 @@ class DiaryTest {
         var saved = json.readTree(browser.read("/api/expenses"));
         assertThat(saved.size()).isEqualTo(3);
         for (var item : saved) {
-            assertThat(item.get("description").asString()).isEqualTo("Jaqueta fictícia (crédito)");
+            assertThat(item.get("description").asString()).isEqualTo("Jaqueta fictícia");
             assertThat(item.get("amount").asLong()).isEqualTo(10000L);
             assertThat(item.get("category").asString()).isEqualTo("Roupas");
+            assertThat(item.get("paymentMethod").asString()).isEqualTo("credit");
             assertThat(item.get("installmentGroup").asString()).isEqualTo(groupId.toString());
             assertThat(item.get("installmentTotal").asInt()).isEqualTo(3);
         }
@@ -589,17 +601,27 @@ class DiaryTest {
 
         LocalDate date = LocalDate.of(2026, 4, 1);
         List<Expenses.InstallmentInput> invalidInputs = List.of(
-                new Expenses.InstallmentInput(UUID.randomUUID(), "Poucas parcelas", 1000L, date, "Mercado", 1),
-                new Expenses.InstallmentInput(UUID.randomUUID(), "Muitas parcelas", 10000L, date, "Mercado", 49),
-                new Expenses.InstallmentInput(UUID.randomUUID(), "Valor menor que parcelas", 2L, date, "Mercado", 3));
+                new Expenses.InstallmentInput(UUID.randomUUID(), "Poucas parcelas", 1000L, date, "Mercado", PaymentMethod.credit, 1),
+                new Expenses.InstallmentInput(UUID.randomUUID(), "Muitas parcelas", 10000L, date, "Mercado", PaymentMethod.credit, 49),
+                new Expenses.InstallmentInput(UUID.randomUUID(), "Valor menor que parcelas", 2L, date, "Mercado", PaymentMethod.credit, 3));
         for (var input : invalidInputs) {
             var res = a.request("POST", "/api/expenses/installments", "application/json",
                     json.writeValueAsString(input), null);
             assertThat(res.statusCode()).isEqualTo(400);
         }
 
+        for (PaymentMethod nonCredit : List.of(PaymentMethod.pix, PaymentMethod.debit, PaymentMethod.cash)) {
+            var input = new Expenses.InstallmentInput(
+                    UUID.randomUUID(), "Forma não aceita", 3000L, date, "Mercado", nonCredit, 3);
+            var res = a.request("POST", "/api/expenses/installments", "application/json",
+                    json.writeValueAsString(input), null);
+            assertThat(res.statusCode()).isEqualTo(400);
+            assertThat(res.headers().firstValue("X-Budgeting-Error")).contains("installments-require-credit");
+        }
+
         for (String category : List.of("Inexistente", "Privada")) {
-            var input = new Expenses.InstallmentInput(UUID.randomUUID(), "Categoria inválida", 3000L, date, category, 3);
+            var input = new Expenses.InstallmentInput(
+                    UUID.randomUUID(), "Categoria inválida", 3000L, date, category, PaymentMethod.credit, 3);
             var res = a.request("POST", "/api/expenses/installments", "application/json",
                     json.writeValueAsString(input), null);
             assertThat(res.statusCode()).isEqualTo(400);
@@ -616,7 +638,7 @@ class DiaryTest {
 
         UUID groupId = UUID.randomUUID();
         String body = json.writeValueAsString(new Expenses.InstallmentInput(
-                groupId, "Cadeira fictícia (crédito)", 30000L, LocalDate.of(2026, 5, 10), "Roupas", 3));
+                groupId, "Cadeira fictícia", 30000L, LocalDate.of(2026, 5, 10), "Roupas", PaymentMethod.credit, 3));
         var created = a.request("POST", "/api/expenses/installments", "application/json", body, null);
         assertThat(created.statusCode()).isEqualTo(201);
         var items = json.readTree(created.body());
@@ -628,8 +650,14 @@ class DiaryTest {
                 .statusCode()).isEqualTo(404);
         assertThat(json.readTree(a.read("/api/expenses")).size()).isEqualTo(3);
 
+        String nonCreditEdit = json.writeValueAsString(new Expenses.Expense(
+                secondId, "Cadeira parcela 2", 10500L, LocalDate.of(2026, 6, 12), "Casa", PaymentMethod.pix));
+        var nonCreditRes = a.request("PUT", "/api/expenses/" + secondId, "application/json", nonCreditEdit, null);
+        assertThat(nonCreditRes.statusCode()).isEqualTo(400);
+        assertThat(nonCreditRes.headers().firstValue("X-Budgeting-Error")).contains("installments-require-credit");
+
         String editBody = json.writeValueAsString(new Expenses.Expense(
-                secondId, "Cadeira parcela 2 ajustada", 10500L, LocalDate.of(2026, 6, 12), "Casa"));
+                secondId, "Cadeira parcela 2 ajustada", 10500L, LocalDate.of(2026, 6, 12), "Casa", PaymentMethod.credit));
         var editedRes = a.request("PUT", "/api/expenses/" + secondId, "application/json", editBody, null);
         assertThat(editedRes.statusCode()).isEqualTo(200);
         var edited = json.readTree(editedRes.body());
@@ -637,6 +665,7 @@ class DiaryTest {
         assertThat(edited.get("amount").asLong()).isEqualTo(10500L);
         assertThat(edited.get("date").asString()).isEqualTo("2026-06-12");
         assertThat(edited.get("category").asString()).isEqualTo("Casa");
+        assertThat(edited.get("paymentMethod").asString()).isEqualTo("credit");
         assertThat(edited.get("installmentGroup").asString()).isEqualTo(groupId.toString());
         assertThat(edited.get("installmentNumber").asInt()).isEqualTo(2);
         assertThat(edited.get("installmentTotal").asInt()).isEqualTo(3);
@@ -646,7 +675,7 @@ class DiaryTest {
         for (var item : afterEdit) {
             String id = item.get("id").asString();
             if (id.equals(firstId.toString()) || id.equals(thirdId.toString())) {
-                assertThat(item.get("description").asString()).isEqualTo("Cadeira fictícia (crédito)");
+                assertThat(item.get("description").asString()).isEqualTo("Cadeira fictícia");
                 assertThat(item.get("amount").asLong()).isEqualTo(10000L);
                 assertThat(item.get("category").asString()).isEqualTo("Roupas");
             }
@@ -662,6 +691,159 @@ class DiaryTest {
         assertThat(a.read("/api/expenses")).isEqualTo("[]");
         assertThat(a.request("DELETE", "/api/expenses/installments/" + groupId, "application/json", "", null)
                 .statusCode()).isEqualTo(404);
+    }
+
+    @Test void paymentMethodIsRequiredOnWriteAndLegacyNullRowsRemainReadableAndEditable() throws Exception {
+        UUID owner = UUID.randomUUID();
+        var browser = login(owner);
+        createCategory(browser, "Mercado");
+
+        UUID id = UUID.randomUUID();
+        String withoutPaymentMethod = json.writeValueAsString(Map.of(
+                "id", id.toString(),
+                "description", "Sem forma",
+                "amount", 1500,
+                "date", "2026-11-20",
+                "category", "Mercado"));
+        assertThat(browser.request("POST", "/api/expenses", "application/json", withoutPaymentMethod, null).statusCode())
+                .isEqualTo(400);
+
+        String installmentsWithoutPaymentMethod = json.writeValueAsString(Map.of(
+                "id", UUID.randomUUID().toString(),
+                "description", "Parcelado sem forma",
+                "totalAmount", 3000,
+                "date", "2026-11-20",
+                "category", "Mercado",
+                "installments", 2));
+        assertThat(browser.request("POST", "/api/expenses/installments", "application/json",
+                installmentsWithoutPaymentMethod, null).statusCode()).isEqualTo(400);
+
+        UUID legacySingleId = UUID.randomUUID();
+        UUID legacyGroupId = UUID.randomUUID();
+        UUID legacyPart1Id = UUID.randomUUID();
+        UUID legacyPart2Id = UUID.randomUUID();
+        db.sql("""
+                insert into expense(owner,id,description,amount,date,category_key,payment_method)
+                values(?,?,?,?,?,lower(trim(?)),null)
+                """).params(owner, legacySingleId, "Legado avulso", 2500L, LocalDate.of(2026, 10, 1), "Mercado").update();
+        db.sql("""
+                insert into expense(owner,id,description,amount,date,category_key,payment_method,
+                                    installment_group,installment_number,installment_total)
+                values(?,?,?,?,?,lower(trim(?)),null,?,1,2),
+                      (?,?,?,?,?,lower(trim(?)),null,?,2,2)
+                """).params(owner, legacyPart1Id, "Legado parcelado", 5000L, LocalDate.of(2026, 10, 2), "Mercado", legacyGroupId,
+                        owner, legacyPart2Id, "Legado parcelado", 5000L, LocalDate.of(2026, 11, 2), "Mercado", legacyGroupId)
+                .update();
+
+        var all = json.readTree(browser.read("/api/expenses"));
+        assertThat(all.size()).isEqualTo(3);
+        for (var item : all) {
+            assertThat(item.get("paymentMethod").isNull()).isTrue();
+        }
+        assertThat(browser.read("/api/expenses?paymentMethod=pix")).isEqualTo("[]");
+        assertThat(browser.read("/api/expenses?paymentMethod=credit")).isEqualTo("[]");
+
+        String editLegacySingle = json.writeValueAsString(new Expenses.Expense(
+                legacySingleId, "Legado atualizado", 2600L, LocalDate.of(2026, 10, 1), "Mercado", PaymentMethod.pix));
+        var editedSingle = json.readTree(browser.request("PUT", "/api/expenses/" + legacySingleId,
+                "application/json", editLegacySingle, null).body());
+        assertThat(editedSingle.get("paymentMethod").asString()).isEqualTo("pix");
+
+        String rejectLegacyInstallmentToPix = json.writeValueAsString(new Expenses.Expense(
+                legacyPart1Id, "Legado parcelado", 5000L, LocalDate.of(2026, 10, 2), "Mercado", PaymentMethod.pix));
+        var rejectedInstallment = browser.request("PUT", "/api/expenses/" + legacyPart1Id,
+                "application/json", rejectLegacyInstallmentToPix, null);
+        assertThat(rejectedInstallment.statusCode()).isEqualTo(400);
+        assertThat(rejectedInstallment.headers().firstValue("X-Budgeting-Error")).contains("installments-require-credit");
+
+        String editLegacyInstallmentToCredit = json.writeValueAsString(new Expenses.Expense(
+                legacyPart1Id, "Legado parcelado ajustado", 5100L, LocalDate.of(2026, 10, 2), "Mercado", PaymentMethod.credit));
+        var editedInstallmentRes = browser.request("PUT", "/api/expenses/" + legacyPart1Id,
+                "application/json", editLegacyInstallmentToCredit, null);
+        assertThat(editedInstallmentRes.statusCode()).isEqualTo(200);
+        var editedInstallment = json.readTree(editedInstallmentRes.body());
+        assertThat(editedInstallment.get("paymentMethod").asString()).isEqualTo("credit");
+        assertThat(editedInstallment.get("installmentGroup").asString()).isEqualTo(legacyGroupId.toString());
+    }
+
+    @Test void convertSingleExpenseToInstallmentsHandlesRemainderIdempotencyConflictsAndIsolation() throws Exception {
+        var a = login(UUID.randomUUID());
+        var b = login(UUID.randomUUID());
+        createCategory(a, "Eletrônicos");
+        createCategory(a, "Casa");
+        createCategory(b, "Eletrônicos");
+
+        UUID expenseId = UUID.randomUUID();
+        String initial = json.writeValueAsString(new Expenses.Expense(
+                expenseId, "Fone antigo", 10000L, LocalDate.of(2026, 1, 31), "Casa", PaymentMethod.pix));
+        assertThat(a.request("POST", "/api/expenses", "application/json", initial, null).statusCode()).isEqualTo(201);
+
+        var convertInput = new Expenses.InstallmentInput(
+                expenseId, "Fone parcelado", 10000L, LocalDate.of(2026, 1, 31), "Eletrônicos", PaymentMethod.credit, 3);
+        String convertBody = json.writeValueAsString(convertInput);
+
+        assertThat(b.request("PUT", "/api/expenses/" + expenseId + "/installments",
+                "application/json", convertBody, null).statusCode()).isEqualTo(404);
+        assertThat(a.request("PUT", "/api/expenses/" + UUID.randomUUID() + "/installments",
+                "application/json", convertBody, null).statusCode()).isEqualTo(400);
+
+        var nonCredit = a.request("PUT", "/api/expenses/" + expenseId + "/installments", "application/json",
+                json.writeValueAsString(new Expenses.InstallmentInput(
+                        expenseId, "Fone parcelado", 10000L, LocalDate.of(2026, 1, 31), "Eletrônicos", PaymentMethod.pix, 3)),
+                null);
+        assertThat(nonCredit.statusCode()).isEqualTo(400);
+        assertThat(nonCredit.headers().firstValue("X-Budgeting-Error")).contains("installments-require-credit");
+
+        var missingCat = a.request("PUT", "/api/expenses/" + expenseId + "/installments", "application/json",
+                json.writeValueAsString(new Expenses.InstallmentInput(
+                        expenseId, "Fone parcelado", 10000L, LocalDate.of(2026, 1, 31), "Inexistente", PaymentMethod.credit, 3)),
+                null);
+        assertThat(missingCat.statusCode()).isEqualTo(400);
+        assertThat(missingCat.headers().firstValue("X-Budgeting-Error")).contains("category-not-found");
+
+        var convertedRes = a.request("PUT", "/api/expenses/" + expenseId + "/installments",
+                "application/json", convertBody, null);
+        assertThat(convertedRes.statusCode()).isEqualTo(200);
+        var converted = json.readTree(convertedRes.body());
+        assertThat(converted.size()).isEqualTo(3);
+        assertThat(converted.get(0).get("id").asString()).isEqualTo(expenseId.toString());
+        assertThat(List.of(
+                converted.get(0).get("amount").asLong(),
+                converted.get(1).get("amount").asLong(),
+                converted.get(2).get("amount").asLong())).containsExactly(3334L, 3333L, 3333L);
+        assertThat(List.of(
+                converted.get(0).get("date").asString(),
+                converted.get(1).get("date").asString(),
+                converted.get(2).get("date").asString())).containsExactly("2026-01-31", "2026-02-28", "2026-03-31");
+        for (int i = 0; i < 3; i++) {
+            var item = converted.get(i);
+            assertThat(item.get("description").asString()).isEqualTo("Fone parcelado");
+            assertThat(item.get("category").asString()).isEqualTo("Eletrônicos");
+            assertThat(item.get("paymentMethod").asString()).isEqualTo("credit");
+            assertThat(item.get("installmentGroup").asString()).isEqualTo(expenseId.toString());
+            assertThat(item.get("installmentNumber").asInt()).isEqualTo(i + 1);
+            assertThat(item.get("installmentTotal").asInt()).isEqualTo(3);
+        }
+
+        var retryRes = a.request("PUT", "/api/expenses/" + expenseId + "/installments",
+                "application/json", convertBody, null);
+        assertThat(retryRes.statusCode()).isEqualTo(200);
+        assertThat(retryRes.body()).isEqualTo(convertedRes.body());
+
+        var conflictRes = a.request("PUT", "/api/expenses/" + expenseId + "/installments", "application/json",
+                json.writeValueAsString(new Expenses.InstallmentInput(
+                        expenseId, "Outro nome", 10000L, LocalDate.of(2026, 1, 31), "Eletrônicos", PaymentMethod.credit, 3)),
+                null);
+        assertThat(conflictRes.statusCode()).isEqualTo(409);
+        assertThat(conflictRes.headers().firstValue("X-Budgeting-Error")).contains("expense-retry-conflict");
+
+        UUID secondInstallmentId = UUID.fromString(converted.get(1).get("id").asString());
+        var childConflictRes = a.request("PUT", "/api/expenses/" + secondInstallmentId + "/installments", "application/json",
+                json.writeValueAsString(new Expenses.InstallmentInput(
+                        secondInstallmentId, "Parcela 2", 6000L, LocalDate.of(2026, 2, 28), "Eletrônicos", PaymentMethod.credit, 2)),
+                null);
+        assertThat(childConflictRes.statusCode()).isEqualTo(409);
+        assertThat(childConflictRes.headers().firstValue("X-Budgeting-Error")).contains("expense-already-installment");
     }
 
     private List<String> idsFrom(String body) {

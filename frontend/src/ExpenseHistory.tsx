@@ -1,7 +1,7 @@
 import { useId, useRef, useState, type RefObject } from "react";
 import { message } from "./api";
 import { CategoryDot, categoryColor } from "./Breakdown";
-import { money, type Expense } from "./domain";
+import { money, paymentMethodLabel, type Expense } from "./domain";
 import { Icon } from "./Icon";
 
 const dateFormat = new Intl.DateTimeFormat("pt-BR", {
@@ -55,7 +55,9 @@ export function ExpenseHistory({
   const [search, setSearch] = useState("");
   const query = normalizeSearch(search.trim());
   const matchingRows = query ? rows.filter((row) =>
-    [row.description, row.category].some((text) => normalizeSearch(text).includes(query))
+    [row.description, row.category, paymentMethodLabel(row.paymentMethod)].some((text) =>
+      normalizeSearch(text).includes(query),
+    )
   ) : rows;
   const visibleRows = recent ? matchingRows.slice(0, 4) : matchingRows;
   const groups = new Map<string, Expense[]>();
@@ -112,7 +114,7 @@ export function ExpenseHistory({
           <span>Buscar no histórico</span>
           <input
             type="search"
-            placeholder="Descrição ou categoria"
+            placeholder="Descrição, categoria ou pagamento"
             value={search}
             disabled={!ready}
             onChange={(event) => setSearch(event.currentTarget.value)}
@@ -165,6 +167,11 @@ export function ExpenseHistory({
                       <h4 id={`${title}-${row.id}`}>{row.description}</h4>
                       <div className="expense-meta">
                         <span>{row.category}</span>
+                        {row.paymentMethod ? (
+                          <span className="expense-payment">
+                            {paymentMethodLabel(row.paymentMethod)}
+                          </span>
+                        ) : null}
                         {row.installmentNumber && row.installmentTotal ? (
                           <span
                             className="expense-installment"

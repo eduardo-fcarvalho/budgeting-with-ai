@@ -22,6 +22,8 @@ export class HttpError extends Error {
       "email-already-exists": "Já existe uma conta cadastrada com este e-mail.",
       "invalid-email": "Informe um e-mail válido.",
       "invalid-password": "Use uma senha com pelo menos 12 caracteres.",
+      "installments-require-credit": "O parcelamento está disponível apenas para pagamentos no crédito.",
+      "expense-already-installment": "Este gasto já faz parte de um parcelamento.",
     };
     super(authRateLimited
       ? "Muitas solicitações. Aguarde e tente novamente."

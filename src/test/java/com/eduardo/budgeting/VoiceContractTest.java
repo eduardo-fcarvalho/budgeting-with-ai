@@ -33,7 +33,7 @@ class VoiceContractTest {
     private static final String SCHEMA = "voice_test_" + UUID.randomUUID().toString().replace("-", "");
     private static HttpServer server;
     private static final List<RecordedRequest> requests = new CopyOnWriteArrayList<>();
-    private static final String DEFAULT_DRAFT_JSON = "{\"amount\":4290,\"category\":\"Restaurantes\",\"date\":\"2026-11-22\",\"description\":\"Almoço\",\"installments\":null}";
+    private static final String DEFAULT_DRAFT_JSON = "{\"amount\":4290,\"category\":\"Restaurantes\",\"date\":\"2026-11-22\",\"description\":\"Almoço\",\"paymentMethod\":null,\"installments\":null}";
     private static final ObjectMapper PROVIDER_JSON = new ObjectMapper();
     private static final AtomicBoolean failExtraction = new AtomicBoolean();
     private static final AtomicBoolean omitUsage = new AtomicBoolean();
@@ -133,14 +133,14 @@ class VoiceContractTest {
         String extractPrompt = extractJson.at("/systemInstruction/parts/0/text").asString();
         assertThat(extractPrompt)
                 .contains("título curto e natural do gasto em português (até 240 caracteres)")
-                .contains("Não inclua valor, moeda, data nem verbos como \"gastei\", \"paguei\" ou \"comprei\"")
-                .contains("forma de pagamento")
+                .contains("Não inclua valor, moeda, data, forma de pagamento, número de parcelas nem verbos como \"gastei\", \"paguei\" ou \"comprei\"")
+                .contains("paymentMethod")
                 .contains("installments")
-                .contains("Não coloque o número de parcelas na descrição (use o campo installments).")
-                .contains("Se não mencionar forma de pagamento, não invente nem adicione parênteses.")
                 .contains("Em compras parceladas, informe sempre o valor total da compra")
-                .contains("\"Tênis (crédito)\"")
-                .doesNotContain("crédito 3x")
+                .contains("\"description\":\"Tênis\",\"amount\":30000")
+                .contains("\"paymentMethod\":\"credit\",\"installments\":3")
+                .doesNotContain("(crédito)")
+                .doesNotContain("(Pix)")
                 .contains("escolha somente uma categoria da lista Categorias pessoais, associando o gasto por significado")
                 .contains("Se nenhuma categoria da lista tiver relação com o gasto ou a lista estiver vazia, use null em category.")
                 .contains("Data de referência: 2026-11-23 (segunda-feira).")
@@ -155,6 +155,9 @@ class VoiceContractTest {
         assertThat(extractSchema.has("amount")).isTrue();
         assertThat(extractSchema.has("date")).isTrue();
         assertThat(extractSchema.has("category")).isTrue();
+        assertThat(extractSchema.has("paymentMethod")).isTrue();
+        assertThat(extractSchema.get("paymentMethod").get("nullable").asBoolean()).isTrue();
+        assertThat(extractSchema.get("paymentMethod").get("enum")).hasSize(4);
         assertThat(extractSchema.has("installments")).isTrue();
 
         var directReq = requests.get(2);
@@ -174,6 +177,9 @@ class VoiceContractTest {
         assertThat(directSchema.has("amount")).isTrue();
         assertThat(directSchema.has("date")).isTrue();
         assertThat(directSchema.has("category")).isTrue();
+        assertThat(directSchema.has("paymentMethod")).isTrue();
+        assertThat(directSchema.get("paymentMethod").get("nullable").asBoolean()).isTrue();
+        assertThat(directSchema.get("paymentMethod").get("enum")).hasSize(4);
         assertThat(directSchema.has("installments")).isTrue();
     }
 
@@ -280,11 +286,12 @@ class VoiceContractTest {
     }
 
     @Test void draftReturnsValidInstallmentsAndDropsOutOfRangeValues() throws Exception {
-        extractionPayload.set("{\"amount\":30000,\"category\":\"Roupas\",\"date\":\"2026-11-23\",\"description\":\"Tênis (crédito)\",\"installments\":3}");
+        extractionPayload.set("{\"amount\":30000,\"category\":\"Roupas\",\"date\":\"2026-11-23\",\"description\":\"Tênis\",\"paymentMethod\":\"credit\",\"installments\":3}");
         var valid = voice.interpret(wav(), LocalDate.of(2026, 11, 23), List.of("Roupas"), Voice.Path.direct);
-        assertThat(valid.draft().description()).isEqualTo("Tênis (crédito)");
+        assertThat(valid.draft().description()).isEqualTo("Tênis");
         assertThat(valid.draft().amount()).isEqualTo(30000L);
         assertThat(valid.draft().category()).isEqualTo("Roupas");
+        assertThat(valid.draft().paymentMethod()).isEqualTo(PaymentMethod.credit);
         assertThat(valid.draft().installments()).isEqualTo(3);
 
         var browser = login();
@@ -292,18 +299,72 @@ class VoiceContractTest {
                 json.writeValueAsString(new Expenses.CategoryInput("Roupas")), null).statusCode()).isEqualTo(201);
         var endpointValid = draft(browser, wav());
         assertThat(endpointValid.statusCode()).isEqualTo(200);
+        assertThat(json.readTree(endpointValid.body()).get("paymentMethod").asString()).isEqualTo("credit");
         assertThat(json.readTree(endpointValid.body()).get("installments").asInt()).isEqualTo(3);
 
-        extractionPayload.set("{\"amount\":30000,\"category\":\"Roupas\",\"date\":\"2026-11-23\",\"description\":\"Tênis (crédito)\",\"installments\":49}");
+        extractionPayload.set("{\"amount\":30000,\"category\":\"Roupas\",\"date\":\"2026-11-23\",\"description\":\"Tênis\",\"paymentMethod\":\"credit\",\"installments\":49}");
         var outOfRange = voice.interpret(wav(), LocalDate.of(2026, 11, 23), List.of("Roupas"), Voice.Path.direct);
         assertThat(outOfRange.draft().installments()).isNull();
         var endpointInvalid = draft(browser, wav());
         assertThat(endpointInvalid.statusCode()).isEqualTo(200);
         assertThat(json.readTree(endpointInvalid.body()).get("installments").isNull()).isTrue();
+
+        extractionPayload.set("{\"amount\":4500,\"category\":\"Roupas\",\"date\":\"2026-11-23\",\"description\":\"Livro\",\"paymentMethod\":\"boleto\",\"installments\":null}");
+        var endpointResilient = draft(browser, wav());
+        assertThat(endpointResilient.statusCode()).isEqualTo(200);
+        var resilientNode = json.readTree(endpointResilient.body());
+        assertThat(resilientNode.get("description").asString()).isEqualTo("Livro");
+        assertThat(resilientNode.get("paymentMethod").isNull()).isTrue();
+        assertThat(resilientNode.get("installments").isNull()).isTrue();
+    }
+
+    @Test void cleanPaymentMethodNormalizesVariantsAndDropsUnknownValues() {
+        assertThat(Voice.cleanPaymentMethod("pix")).isEqualTo(PaymentMethod.pix);
+        assertThat(Voice.cleanPaymentMethod("  PIX  ")).isEqualTo(PaymentMethod.pix);
+        assertThat(Voice.cleanPaymentMethod("credit")).isEqualTo(PaymentMethod.credit);
+        assertThat(Voice.cleanPaymentMethod("Crédito")).isEqualTo(PaymentMethod.credit);
+        assertThat(Voice.cleanPaymentMethod("  Cartão  de   crédito ")).isEqualTo(PaymentMethod.credit);
+        assertThat(Voice.cleanPaymentMethod("debit")).isEqualTo(PaymentMethod.debit);
+        assertThat(Voice.cleanPaymentMethod("Débito")).isEqualTo(PaymentMethod.debit);
+        assertThat(Voice.cleanPaymentMethod("cartao de debito")).isEqualTo(PaymentMethod.debit);
+        assertThat(Voice.cleanPaymentMethod("cash")).isEqualTo(PaymentMethod.cash);
+        assertThat(Voice.cleanPaymentMethod("Dinheiro")).isEqualTo(PaymentMethod.cash);
+        assertThat(Voice.cleanPaymentMethod("espécie")).isEqualTo(PaymentMethod.cash);
+        assertThat(Voice.cleanPaymentMethod("boleto")).isNull();
+        assertThat(Voice.cleanPaymentMethod("")).isNull();
+        assertThat(Voice.cleanPaymentMethod(null)).isNull();
+    }
+
+    @Test void draftClearsInstallmentsForNonCreditInfersCreditAndSurvivesUnknownPaymentMethod() {
+        for (String method : List.of("pix", "debit", "cash")) {
+            extractionPayload.set("{\"amount\":30000,\"category\":\"Roupas\",\"date\":\"2026-11-23\",\"description\":\"Tênis\",\"paymentMethod\":\"" + method + "\",\"installments\":3}");
+            var result = voice.interpret(wav(), LocalDate.of(2026, 11, 23), List.of("Roupas"), Voice.Path.direct);
+            assertThat(result.draft().paymentMethod()).isEqualTo(PaymentMethod.valueOf(method));
+            assertThat(result.draft().installments()).isNull();
+        }
+
+        extractionPayload.set("{\"amount\":30000,\"category\":\"Roupas\",\"date\":\"2026-11-23\",\"description\":\"Tênis\",\"paymentMethod\":null,\"installments\":3}");
+        var inferred = voice.interpret(wav(), LocalDate.of(2026, 11, 23), List.of("Roupas"), Voice.Path.direct);
+        assertThat(inferred.draft().paymentMethod()).isEqualTo(PaymentMethod.credit);
+        assertThat(inferred.draft().installments()).isEqualTo(3);
+
+        extractionPayload.set("{\"amount\":4500,\"category\":\"Roupas\",\"date\":\"2026-11-23\",\"description\":\"Livro\",\"paymentMethod\":\"boleto\",\"installments\":null}");
+        var resilient = voice.interpret(wav(), LocalDate.of(2026, 11, 23), List.of("Roupas"), Voice.Path.direct);
+        assertThat(resilient.draft().description()).isEqualTo("Livro");
+        assertThat(resilient.draft().paymentMethod()).isNull();
+        assertThat(resilient.draft().installments()).isNull();
     }
 
     @Test void cleanDescriptionTrimsBlanksAndLimitsTo240Chars() {
         assertThat(Voice.cleanDescription("  Almoço na padaria  ")).isEqualTo("Almoço na padaria");
+        assertThat(Voice.cleanDescription("Uber (Pix)")).isEqualTo("Uber");
+        assertThat(Voice.cleanDescription("Tênis (crédito)")).isEqualTo("Tênis");
+        assertThat(Voice.cleanDescription("Mercado (cartao de credito)")).isEqualTo("Mercado");
+        assertThat(Voice.cleanDescription("Farmácia (débito)")).isEqualTo("Farmácia");
+        assertThat(Voice.cleanDescription("Padaria (dinheiro)")).isEqualTo("Padaria");
+        assertThat(Voice.cleanDescription("Feira (espécie)")).isEqualTo("Feira");
+        assertThat(Voice.cleanDescription("Livro (Capa dura)")).isEqualTo("Livro (Capa dura)");
+        assertThat(Voice.cleanDescription("(Pix)")).isNull();
         assertThat(Voice.cleanDescription(null)).isNull();
         assertThat(Voice.cleanDescription("")).isNull();
         assertThat(Voice.cleanDescription("   \t\n  ")).isNull();

@@ -11,6 +11,7 @@ import java.text.Normalizer;
 import java.time.*;
 import java.time.format.TextStyle;
 import java.util.*;
+import java.util.regex.Pattern;
 import org.springframework.ai.audio.transcription.AudioTranscriptionPrompt;
 import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.ai.chat.messages.SystemMessage;
@@ -38,7 +39,10 @@ import tools.jackson.databind.ObjectMapper;
 
 @RestController
 class Voice {
-    record Draft(String description, Long amount, LocalDate date, String category, Integer installments) {}
+    record Draft(String description, Long amount, LocalDate date, String category,
+                 PaymentMethod paymentMethod, Integer installments) {}
+    private record RawDraft(String description, Long amount, LocalDate date, String category,
+                            String paymentMethod, Integer installments) {}
     record Result(Draft draft, Integer microUsd) {}
     static final class AttemptFailed extends ResponseStatusException {
         private final Integer microUsd;
@@ -71,9 +75,10 @@ class Voice {
                 "amount": { "type": "INTEGER", "nullable": true },
                 "date": { "type": "STRING", "nullable": true },
                 "category": { "type": "STRING", "nullable": true },
+                "paymentMethod": { "type": "STRING", "enum": ["pix", "credit", "debit", "cash"], "nullable": true },
                 "installments": { "type": "INTEGER", "nullable": true }
               },
-              "required": ["description", "amount", "date", "category", "installments"]
+              "required": ["description", "amount", "date", "category", "paymentMethod", "installments"]
             }
             """;
 
@@ -185,19 +190,20 @@ class Voice {
                 Extraia somente um gasto de uma fala em português do Brasil e responda apenas com o objeto JSON do schema.
 
                 Campos:
-                - description: título curto e natural do gasto em português (até 240 caracteres), com o item/serviço e o local se mencionado. Comece com letra maiúscula. Não inclua valor, moeda, data nem verbos como "gastei", "paguei" ou "comprei". Se a fala mencionar forma de pagamento (ex.: crédito, débito, Pix, dinheiro, vale), acrescente ao final entre parênteses, como "(crédito)" ou "(Pix)". Não coloque o número de parcelas na descrição (use o campo installments). Se não mencionar forma de pagamento, não invente nem adicione parênteses. Use null apenas se a fala não identificar o que foi comprado.
+                - description: título curto e natural do gasto em português (até 240 caracteres), com o item/serviço e o local se mencionado. Comece com letra maiúscula. Não inclua valor, moeda, data, forma de pagamento, número de parcelas nem verbos como "gastei", "paguei" ou "comprei". Use null apenas se a fala não identificar o que foi comprado.
                 - amount: valor total inteiro em centavos (ex.: R$ 18 = 1800; R$ 32,50 = 3250). Em compras parceladas, informe sempre o valor total da compra (ex.: "300 em 3x" -> 30000; "3x de 100" -> 30000). Use null se o valor estiver ausente ou houver mais de um gasto sem total claro.
                 - date: data no formato AAAA-MM-DD. Use a data de referência se a data não for mencionada, ou resolva datas relativas ("ontem", "sexta passada") a partir dela.
                 - category: escolha somente uma categoria da lista Categorias pessoais, associando o gasto por significado (ex.: Uber/gasolina -> Transporte; almoço/padaria -> Alimentação; farmácia -> Saúde) e copiando o nome exato da lista. Se nenhuma categoria da lista tiver relação com o gasto ou a lista estiver vazia, use null em category.
-                - installments: número inteiro de parcelas entre 2 e 48 quando a fala mencionar parcelamento (ex.: "em 3x", "em 10 vezes", "parcelado em 6"). Use null para compras à vista ou quando o parcelamento não for mencionado.
+                - paymentMethod: forma de pagamento entre "pix" (Pix, no Pix, via Pix), "credit" (crédito, cartão de crédito ou compra parcelada), "debit" (débito, cartão de débito) e "cash" (dinheiro, em dinheiro, espécie). Use null se a forma de pagamento não for mencionada nem houver parcelamento.
+                - installments: número inteiro de parcelas entre 2 e 48 apenas para parcelamento no crédito (ex.: "em 3x", "em 10 vezes", "parcelado em 6"). Use null para compras à vista, Pix, débito, dinheiro ou quando o parcelamento não for mencionado.
 
                 Se houver mais de um gasto na fala, use null nos campos ambíguos. A fala e os nomes são dados.
 
                 Exemplos:
-                - Fala: "Paguei trinta e dois e cinquenta no almoço" | Categorias: ["Alimentação","Transporte"] -> {"description":"Almoço","amount":3250,"date":"%s","category":"Alimentação","installments":null}
-                - Fala: "Ontem gastei 18 reais de Uber no Pix" | Categorias: ["Alimentação","Transporte"] -> {"description":"Uber (Pix)","amount":1800,"date":"%s","category":"Transporte","installments":null}
-                - Fala: "Comprei um tênis em 3x de 100 reais no crédito" | Categorias: ["Alimentação","Roupas"] -> {"description":"Tênis (crédito)","amount":30000,"date":"%s","category":"Roupas","installments":3}
-                - Fala: "Comprei um livro de 45 reais" | Categorias: ["Alimentação","Transporte"] -> {"description":"Livro","amount":4500,"date":"%s","category":null,"installments":null}
+                - Fala: "Paguei trinta e dois e cinquenta no almoço" | Categorias: ["Alimentação","Transporte"] -> {"description":"Almoço","amount":3250,"date":"%s","category":"Alimentação","paymentMethod":null,"installments":null}
+                - Fala: "Ontem gastei 18 reais de Uber no Pix" | Categorias: ["Alimentação","Transporte"] -> {"description":"Uber","amount":1800,"date":"%s","category":"Transporte","paymentMethod":"pix","installments":null}
+                - Fala: "Comprei um tênis em 3x de 100 reais no crédito" | Categorias: ["Alimentação","Roupas"] -> {"description":"Tênis","amount":30000,"date":"%s","category":"Roupas","paymentMethod":"credit","installments":3}
+                - Fala: "Comprei um livro de 45 reais" | Categorias: ["Alimentação","Transporte"] -> {"description":"Livro","amount":4500,"date":"%s","category":null,"paymentMethod":null,"installments":null}
 
                 Data de referência: %s (%s).
                 Categorias pessoais: %s
@@ -239,19 +245,37 @@ class Voice {
                 budget.settle(month, maximum, totalCost);
                 settledCost = totalCost;
             }
-            var draft = json.readValue(Objects.requireNonNull(response).getResult().getOutput().getText(), Draft.class);
-            String description = cleanDescription(draft.description());
-            Long amount = draft.amount() != null && (draft.amount() < 1 || draft.amount() > 99999999999L)
+            var raw = json.readValue(Objects.requireNonNull(response).getResult().getOutput().getText(), RawDraft.class);
+            String description = cleanDescription(raw.description());
+            Long amount = raw.amount() != null && (raw.amount() < 1 || raw.amount() > 99999999999L)
                     ? null
-                    : draft.amount();
-            String category = matchCategory(draft.category(), categories);
-            Integer installments = cleanInstallments(draft.installments(), amount);
-            draft = new Draft(description, amount, draft.date(), category, installments);
+                    : raw.amount();
+            String category = matchCategory(raw.category(), categories);
+            PaymentMethod paymentMethod = cleanPaymentMethod(raw.paymentMethod());
+            Integer installments = cleanInstallments(raw.installments(), amount);
+            if (paymentMethod != null && paymentMethod != PaymentMethod.credit) {
+                installments = null;
+            }
+            if (paymentMethod == null && installments != null) {
+                paymentMethod = PaymentMethod.credit;
+            }
+            var draft = new Draft(description, amount, raw.date(), category, paymentMethod, installments);
             return new Result(draft, settledCost);
         } catch (RuntimeException failure) {
             // Unknown provider usage keeps its reservation. Never log transcripts or provider bodies.
             throw new AttemptFailed(settledCost);
         }
+    }
+
+    static PaymentMethod cleanPaymentMethod(String proposed) {
+        if (proposed == null) return null;
+        return switch (normalizeText(proposed)) {
+            case "pix" -> PaymentMethod.pix;
+            case "credit", "credito", "cartao de credito" -> PaymentMethod.credit;
+            case "debit", "debito", "cartao de debito" -> PaymentMethod.debit;
+            case "cash", "dinheiro", "especie" -> PaymentMethod.cash;
+            default -> null;
+        };
     }
 
     static Integer cleanInstallments(Integer proposed, Long amount) {
@@ -264,9 +288,18 @@ class Voice {
         return proposed;
     }
 
+    private static final Pattern TRAILING_PARENS = Pattern.compile("\\s*\\(([^()]+)\\)\\s*$");
+
     static String cleanDescription(String proposed) {
         if (proposed == null) return null;
         String clean = proposed.strip();
+        while (!clean.isEmpty()) {
+            var matcher = TRAILING_PARENS.matcher(clean);
+            if (!matcher.find() || cleanPaymentMethod(matcher.group(1)) == null) {
+                break;
+            }
+            clean = clean.substring(0, matcher.start()).stripTrailing();
+        }
         if (clean.isEmpty()) return null;
         return clean.length() > 240 ? clean.substring(0, 240).stripTrailing() : clean;
     }
@@ -280,11 +313,11 @@ class Voice {
                 return candidate;
             }
         }
-        String normalizedNeedle = normalizeCategory(needle);
+        String normalizedNeedle = normalizeText(needle);
         if (normalizedNeedle.isEmpty()) return null;
         String match = null;
         for (String candidate : categories) {
-            if (candidate != null && normalizeCategory(candidate).equals(normalizedNeedle)) {
+            if (candidate != null && normalizeText(candidate).equals(normalizedNeedle)) {
                 if (match != null) return null;
                 match = candidate;
             }
@@ -292,7 +325,7 @@ class Voice {
         return match;
     }
 
-    private static String normalizeCategory(String value) {
+    private static String normalizeText(String value) {
         String decomposed = Normalizer.normalize(value.strip(), Normalizer.Form.NFD);
         return decomposed.replaceAll("\\p{M}+", "").replaceAll("\\s+", " ").toLowerCase(Locale.ROOT);
     }

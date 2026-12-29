@@ -278,7 +278,9 @@ function Book({ diary }: { diary: Diary }) {
     if (savedDate) {
       const { start, end } = periodBounds(period, date);
       const text = editor?.expense
-        ? "Alterações salvas"
+        ? savedInstallments && savedInstallments >= 2
+          ? `Gasto parcelado em ${savedInstallments}x salvo`
+          : "Alterações salvas"
         : savedInstallments && savedInstallments >= 2
           ? `Gasto parcelado em ${savedInstallments}x confirmado`
           : "Gasto confirmado";

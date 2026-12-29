@@ -1,9 +1,39 @@
+export type PaymentMethod = "pix" | "credit" | "debit" | "cash";
+
+export const paymentMethods: readonly { value: PaymentMethod; label: string }[] = [
+  { value: "pix", label: "Pix" },
+  { value: "credit", label: "Crédito" },
+  { value: "debit", label: "Débito" },
+  { value: "cash", label: "Dinheiro" },
+];
+
+export function paymentMethodLabel(method: PaymentMethod | "" | null | undefined): string {
+  return paymentMethods.find((entry) => entry.value === method)?.label ?? "";
+}
+
+const paymentMethodPatterns: readonly { method: PaymentMethod; pattern: RegExp }[] = [
+  { method: "pix", pattern: /\bpix\b/ },
+  { method: "credit", pattern: /\bcredito\b/ },
+  { method: "debit", pattern: /\bdebito\b/ },
+  { method: "cash", pattern: /\b(?:dinheiro|especie)\b/ },
+];
+
+export function detectPaymentMethod(text: string): PaymentMethod | null {
+  const normalized = text
+    .normalize("NFD")
+    .replace(/\p{M}/gu, "")
+    .toLowerCase();
+  const matches = paymentMethodPatterns.filter(({ pattern }) => pattern.test(normalized));
+  return matches.length === 1 ? matches[0].method : null;
+}
+
 export type Expense = {
   id: string;
   description: string;
   amount: number;
   date: string;
   category: string;
+  paymentMethod?: PaymentMethod | null;
   installmentGroup?: string | null;
   installmentNumber?: number | null;
   installmentTotal?: number | null;
@@ -13,6 +43,7 @@ export type Draft = {
   amount: number | null;
   date: string | null;
   category: string | null;
+  paymentMethod?: PaymentMethod | null;
   installments?: number | null;
 };
 export type Snapshot = {
