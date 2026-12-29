@@ -400,13 +400,44 @@ export function useDiary() {
     return mutate<Expense[]>(
       "expenses/installments",
       "POST",
-      JSON.stringify(input),
+      JSON.stringify({ ...input, paymentMethod: "credit" }),
       (previous, saved) => {
         const savedIds = new Set(saved.map((row) => row.id));
         return {
           ...previous,
           expenses: [
             ...previous.expenses.filter((row) => !savedIds.has(row.id)),
+            ...saved,
+          ],
+        };
+      },
+    );
+  }
+  function convertExpenseToInstallments(input: {
+    id: string;
+    description: string;
+    totalAmount: number;
+    date: string;
+    category: string;
+    installments: number;
+  }) {
+    return mutate<Expense[]>(
+      `expenses/${input.id}/installments`,
+      "PUT",
+      JSON.stringify({
+        description: input.description,
+        totalAmount: input.totalAmount,
+        date: input.date,
+        category: input.category,
+        installments: input.installments,
+        paymentMethod: "credit",
+      }),
+      (previous, saved) => {
+        const savedIds = new Set(saved.map((row) => row.id));
+        return {
+          ...previous,
+          expenses: [
+            ...previous.expenses.filter((row) => row.id !== input.id && !savedIds.has(row.id)),
             ...saved,
           ],
         };
@@ -460,7 +491,7 @@ export function useDiary() {
   }
   return {
     marker, data, busy, online, voice, notice, refresh, retrySync, login, redeemInvite, logout, mutate,
-    saveExpense, saveInstallments, deleteExpense, deleteInstallmentGroup, createCategory, deleteCategory,
+    saveExpense, saveInstallments, convertExpenseToInstallments, deleteExpense, deleteInstallmentGroup, createCategory, deleteCategory,
     syncFailed: notice === pendingSyncNotice,
   };
 }

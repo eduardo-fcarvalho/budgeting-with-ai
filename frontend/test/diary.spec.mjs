@@ -109,6 +109,7 @@ test.beforeAll(async () => {
           amount: 4290,
           date: "2026-03-15",
           category: "Café",
+          paymentMethod: "pix",
         });
       }
       if (path === "/api/expenses" && req.method === "GET")
@@ -144,6 +145,10 @@ test.beforeAll(async () => {
           res.setHeader("X-Budgeting-Error", "category-not-found");
           return send({}, 400);
         }
+        if (payload.paymentMethod !== "credit") {
+          res.setHeader("X-Budgeting-Error", "installments-require-credit");
+          return send({}, 400);
+        }
         const { id: groupId, description, totalAmount, date, category, installments } = payload;
         if (!Number.isInteger(installments) || installments < 2 || installments > 48 || !Number.isInteger(totalAmount) || totalAmount < installments) {
           return send({}, 400);
@@ -168,6 +173,7 @@ test.beforeAll(async () => {
               String(targetDay).padStart(2, "0"),
             ].join("-"),
             category,
+            paymentMethod: "credit",
             installmentGroup: groupId,
             installmentNumber: i + 1,
             installmentTotal: installments,
@@ -176,6 +182,61 @@ test.beforeAll(async () => {
           created.push(row);
         }
         return send(created, 201);
+      }
+      if (path.startsWith("/api/expenses/") && path.endsWith("/installments") && req.method === "PUT") {
+        const expenseId = decodeURIComponent(
+          path.slice("/api/expenses/".length, -"/installments".length),
+        );
+        const existing = rows.get(expenseId);
+        if (!existing) return send({}, 404);
+        if (existing.installmentGroup) {
+          res.setHeader("X-Budgeting-Error", "expense-already-installment");
+          return send({}, 409);
+        }
+        const payload = JSON.parse(body);
+        if (!categories.has(payload.category)) {
+          res.setHeader("X-Budgeting-Error", "category-not-found");
+          return send({}, 400);
+        }
+        if (payload.paymentMethod !== "credit") {
+          res.setHeader("X-Budgeting-Error", "installments-require-credit");
+          return send({}, 400);
+        }
+        const { description, totalAmount, date, category, installments } = payload;
+        if (!Number.isInteger(installments) || installments < 2 || installments > 48 || !Number.isInteger(totalAmount) || totalAmount < installments) {
+          return send({}, 400);
+        }
+        rows.delete(expenseId);
+        const groupId = expenseId;
+        const [year, month, day] = date.split("-").map(Number);
+        const base = Math.floor(totalAmount / installments);
+        const remainder = totalAmount % installments;
+        const created = [];
+        for (let i = 0; i < installments; i++) {
+          const totalMonths = year * 12 + (month - 1) + i;
+          const targetYear = Math.floor(totalMonths / 12);
+          const targetMonth = (totalMonths % 12) + 1;
+          const lastDay = new Date(Date.UTC(targetYear, targetMonth, 0)).getUTCDate();
+          const targetDay = Math.min(day, lastDay);
+          const row = {
+            id: `${groupId}-${i + 1}`,
+            description,
+            amount: base + (i < remainder ? 1 : 0),
+            date: [
+              String(targetYear).padStart(4, "0"),
+              String(targetMonth).padStart(2, "0"),
+              String(targetDay).padStart(2, "0"),
+            ].join("-"),
+            category,
+            paymentMethod: "credit",
+            installmentGroup: groupId,
+            installmentNumber: i + 1,
+            installmentTotal: installments,
+          };
+          rows.set(row.id, row);
+          created.push(row);
+        }
+        return send(created, 200);
       }
       if (path.startsWith("/api/expenses/installments/") && req.method === "DELETE") {
         const groupId = decodeURIComponent(path.slice("/api/expenses/installments/".length));
@@ -580,6 +641,7 @@ for (const operation of ["criação", "edição", "exclusão"]) {
         const editor = page.getByRole("dialog");
         await editor.getByLabel("Descrição").fill(formText);
         await editor.getByLabel("Valor (R$)", { exact: true }).fill("8,50");
+        await editor.getByRole("button", { name: "Pix" }).click();
         await editor.getByLabel("Categoria", { exact: true }).selectOption(expense.category);
         const submit = operation === "criação" ? "Confirmar gasto" : "Salvar alterações";
         await editor.getByRole("button", { name: submit }).click();
@@ -650,6 +712,7 @@ test("conflito de repetição mantém campos e cópia sem revalidar a sessão", 
   await description.fill("Primeiro envio fictício");
   await price.fill("21,90");
   await date.fill("2026-03-12");
+  await editor.getByRole("button", { name: "Pix" }).click();
   await category.selectOption("Casa");
   await save.click();
   await expect(alert).toContainText("Sem resposta do servidor");
@@ -697,6 +760,7 @@ test("consulta offline e logout eliminam o histórico em todas as abas", async (
   await expect(page.getByLabel("Valor (R$)", { exact: true })).toBeFocused();
   await page.getByLabel("Descrição").fill("Almoço de teste");
   await page.getByLabel("Valor (R$)", { exact: true }).fill("42,90");
+  await page.getByRole("button", { name: "Pix" }).click();
   await page.getByLabel("Categoria", { exact: true }).selectOption("Restaurantes");
   await page.getByRole("button", { name: "Confirmar gasto" }).click();
   await expect(
@@ -1235,6 +1299,7 @@ test("protege o preenchimento ao fechar e aceita moeda copiada", async ({ page }
   await expect(price).toHaveValue("");
   await price.fill("R$\u00a01.234,56");
   await description.fill("Gasto fictício");
+  await editor.getByRole("button", { name: "Pix" }).click();
   await editor.getByLabel("Categoria", { exact: true }).selectOption("Casa");
   await editor.getByRole("button", { name: "Confirmar gasto" }).click();
   await expect(page.getByRole("heading", { name: "Gasto fictício" })).toBeVisible();
@@ -1364,6 +1429,7 @@ test("o primeiro gasto pode ser preenchido direto no Início", async ({ page }) 
   await price.fill("15,00");
   await editor.getByLabel("Descrição").fill("Gasto fictício do mês passado");
   await editor.getByLabel("Data", { exact: true }).fill("2026-02-28");
+  await editor.getByRole("button", { name: "Pix" }).click();
   await editor.getByLabel("Categoria", { exact: true }).selectOption("Casa");
   await editor.getByRole("button", { name: "Confirmar gasto" }).click();
   await expect(page.getByText("Gasto confirmado para 28 de fevereiro de 2026.")).toBeVisible();
@@ -1380,6 +1446,7 @@ test("o primeiro gasto pode ser preenchido direto no Início", async ({ page }) 
     .getByRole("button", { name: "Preencher manualmente" }).click();
   await price.fill("18,00");
   await editor.getByLabel("Descrição").fill("Gasto fictício de outro dia");
+  await editor.getByRole("button", { name: "Pix" }).click();
   await editor.getByLabel("Categoria", { exact: true }).selectOption("Casa");
   await editor.getByRole("button", { name: "Confirmar gasto" }).click();
   await page.getByRole("button", { name: "Ver no Histórico" }).click();
@@ -1405,6 +1472,7 @@ test("falha temporária no salvamento mantém campos e devolve o foco à tentati
   const price = editor.getByLabel("Valor (R$)", { exact: true });
   await price.fill("21,90");
   await editor.getByLabel("Descrição").fill("Gasto fictício");
+  await editor.getByRole("button", { name: "Pix" }).click();
   await editor.getByLabel("Categoria", { exact: true }).selectOption("Casa");
   const save = editor.getByRole("button", { name: /Confirmar gasto|Tentar novamente/ });
   await save.click();
@@ -1526,6 +1594,7 @@ test("editor exige categoria cadastrada, orienta quando vazio e trata rascunho d
   await expect(select).toHaveValue("Lazer");
   await editor.getByLabel("Valor (R$)", { exact: true }).fill("35,00");
   await editor.getByLabel("Descrição").fill("Cinema de sábado");
+  await editor.getByRole("button", { name: "Pix" }).click();
   await editor.getByRole("button", { name: "Confirmar gasto" }).click();
   await expect(editor).toHaveCount(0);
   await page.getByRole("button", { name: "Início" }).click();
@@ -1546,6 +1615,7 @@ test("editor exige categoria cadastrada, orienta quando vazio e trata rascunho d
   await expect(review.getByText("Selecione uma categoria pessoal para confirmar este rascunho.")).toBeVisible();
   await review.getByRole("button", { name: "Confirmar gasto" }).click();
   await expect(reviewSelect).toHaveAttribute("aria-invalid", "true");
+  await review.getByRole("button", { name: "Pix" }).click();
   await reviewSelect.selectOption("Alimentação");
   await review.getByRole("button", { name: "Confirmar gasto" }).click();
   await expect(review).toHaveCount(0);
@@ -1565,6 +1635,7 @@ test("editor exige categoria cadastrada, orienta quando vazio e trata rascunho d
     json: {},
     headers: { "X-Budgeting-Error": "category-not-found" },
   }), { times: 1 });
+  await review.getByRole("button", { name: "Pix" }).click();
   await reviewSelect.selectOption("Lazer");
   await review.getByRole("button", { name: "Confirmar gasto" }).click();
   await expect(review.getByRole("alert")).toHaveText("Selecione uma categoria pessoal cadastrada.");
@@ -1604,6 +1675,7 @@ test("voz desativada orienta ao preenchimento manual nos quatro pontos de entrad
   await expect(editor.getByRole("status")).toHaveCount(0);
   await price.fill("12,50");
   await editor.getByLabel("Descrição").fill("Passagem manual");
+  await editor.getByRole("button", { name: "Pix" }).click();
   await editor.getByLabel("Categoria", { exact: true }).selectOption("Transporte");
   await editor.getByRole("button", { name: "Confirmar gasto" }).click();
   await expect(editor).toHaveCount(0);
@@ -1910,8 +1982,9 @@ test("parcelamento manual cria parcelas mensais, exibe badge e não estoura mobi
   await page.getByRole("dialog").getByRole("button", { name: "Preencher manualmente" }).click();
   await page.getByLabel("Valor (R$)", { exact: true }).fill("300,00");
   await page.getByLabel("Data", { exact: true }).fill("2026-03-15");
-  await page.getByLabel("Parcelas", { exact: true }).fill("3");
   await page.getByLabel("Descrição", { exact: true }).fill("Curso fictício");
+  await page.getByRole("button", { name: "Crédito" }).click();
+  await page.getByLabel("Parcelas", { exact: true }).fill("3");
   await page.getByLabel("Categoria", { exact: true }).selectOption("Educação");
 
   await expect(page.locator(".editor-installment-preview")).toHaveText(
@@ -2018,6 +2091,10 @@ test("edição individual de parcela preserva badge e aviso; exclusão permite s
   await page.getByRole("button", { name: "Histórico", exact: true }).click();
   await page.getByRole("button", { name: "Editar" }).click();
   await expect(page.getByLabel("Parcelas", { exact: true })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Crédito" })).toHaveAttribute("aria-pressed", "true");
+  await expect(page.getByRole("button", { name: "Pix" })).toBeDisabled();
+  await expect(page.getByRole("button", { name: "Débito" })).toBeDisabled();
+  await expect(page.getByRole("button", { name: "Dinheiro" })).toBeDisabled();
   await expect(page.locator(".editor-installment-note")).toHaveText(
     "Parcela 1/3 — alterações valem apenas para esta parcela.",
   );
@@ -2045,4 +2122,208 @@ test("edição individual de parcela preserva badge e aviso; exclusão permite s
 
   await page.getByRole("button", { name: "Próximo mês" }).click();
   await expect(page.getByRole("heading", { name: "Bicicleta" })).toHaveCount(0);
+});
+
+test("forma de pagamento controla parcelas, exige seleção e detecta na descrição sem sobrescrever clique manual", async ({ page }) => {
+  account = null;
+  const email = "pagamento-editor@example.test";
+  profiles.set(email, new Map());
+  accountCategories.set(email, new Set(["Casa"]));
+  await page.clock.setFixedTime(new Date(2026, 2, 15, 12));
+  await page.goto(url);
+  await login(page, email);
+
+  await page.getByRole("button", { name: "Novo gasto" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Preencher manualmente" }).click();
+  const editor = page.getByRole("dialog", { name: "Novo gasto" });
+
+  await expect(editor.getByLabel("Parcelas", { exact: true })).toHaveCount(0);
+  await editor.getByLabel("Valor (R$)", { exact: true }).fill("300,00");
+  await editor.getByLabel("Descrição", { exact: true }).fill("Compra teste");
+  await editor.getByLabel("Categoria", { exact: true }).selectOption("Casa");
+  await editor.getByRole("button", { name: "Confirmar gasto" }).click();
+  await expect(editor.locator("#editor-payment-method")).toHaveAttribute("aria-invalid", "true");
+  await expect(editor.getByText("Selecione a forma de pagamento.")).toBeVisible();
+
+  await editor.getByRole("button", { name: "Pix" }).click();
+  await expect(editor.getByLabel("Parcelas", { exact: true })).toHaveCount(0);
+  await editor.getByRole("button", { name: "Crédito" }).click();
+  const parcelas = editor.getByLabel("Parcelas", { exact: true });
+  await expect(parcelas).toHaveValue("1");
+  await parcelas.fill("3");
+  await expect(editor.getByRole("button", { name: "Confirmar 3 parcelas" })).toBeVisible();
+
+  await editor.getByRole("button", { name: "Pix" }).click();
+  await expect(parcelas).toHaveCount(0);
+  await expect(editor.getByRole("button", { name: "Confirmar gasto" })).toBeVisible();
+  await editor.getByRole("button", { name: "Crédito" }).click();
+  await expect(parcelas).toHaveValue("1");
+
+  await editor.getByRole("button", { name: "Fechar", exact: true }).click();
+  await page.getByRole("button", { name: "Descartar e fechar" }).click();
+
+  await page.getByRole("button", { name: "Novo gasto" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Preencher manualmente" }).click();
+  const desc = editor.getByLabel("Descrição", { exact: true });
+  await desc.fill("Café no pix");
+  await expect(editor.getByRole("button", { name: "Pix" })).toHaveAttribute("aria-pressed", "true");
+  await expect(editor.getByText("Reconhecido pela descrição: Pix")).toBeVisible();
+
+  await desc.fill("Café");
+  await expect(editor.getByRole("button", { name: "Pix" })).toHaveAttribute("aria-pressed", "false");
+  await expect(editor.getByText("Reconhecido pela descrição:", { exact: false })).toHaveCount(0);
+
+  await desc.fill("Compra no crédito");
+  await expect(editor.getByRole("button", { name: "Crédito" })).toHaveAttribute("aria-pressed", "true");
+  await expect(editor.getByLabel("Parcelas", { exact: true })).toBeVisible();
+
+  await editor.getByRole("button", { name: "Débito" }).click();
+  await expect(editor.getByRole("button", { name: "Débito" })).toHaveAttribute("aria-pressed", "true");
+  await expect(editor.getByLabel("Parcelas", { exact: true })).toHaveCount(0);
+  await desc.fill("Compra no pix");
+  await expect(editor.getByRole("button", { name: "Débito" })).toHaveAttribute("aria-pressed", "true");
+  await expect(editor.getByText("Reconhecido pela descrição:", { exact: false })).toHaveCount(0);
+});
+
+test("edição de gasto antigo sem pagamento converte à vista em parcelado e trava parcela legada", async ({ page }) => {
+  account = null;
+  const email = "edicao-legado@example.test";
+  profiles.set(
+    email,
+    new Map([
+      ["old-1", {
+        id: "old-1",
+        description: "Geladeira antiga",
+        amount: 120000,
+        date: "2026-03-10",
+        category: "Casa",
+      }],
+      ["leg-1", {
+        id: "leg-1",
+        description: "Sofá legado",
+        amount: 50000,
+        date: "2026-03-15",
+        category: "Casa",
+        installmentGroup: "g-leg",
+        installmentNumber: 1,
+        installmentTotal: 2,
+      }],
+    ]),
+  );
+  accountCategories.set(email, new Set(["Casa"]));
+  await page.clock.setFixedTime(new Date(2026, 2, 15, 12));
+  await page.goto(url);
+  await login(page, email);
+
+  await page.getByRole("button", { name: "Histórico", exact: true }).click();
+  const sofaRow = page.getByRole("listitem").filter({ has: page.getByRole("heading", { name: "Sofá legado" }) });
+  await sofaRow.getByRole("button", { name: "Editar" }).click();
+  const editor = page.getByRole("dialog", { name: "Editar gasto" });
+  await expect(editor.getByRole("button", { name: "Crédito" })).toHaveAttribute("aria-pressed", "true");
+  await expect(editor.getByRole("button", { name: "Pix" })).toBeDisabled();
+  await expect(editor.getByRole("button", { name: "Débito" })).toBeDisabled();
+  await expect(editor.getByRole("button", { name: "Dinheiro" })).toBeDisabled();
+  await expect(editor.getByLabel("Parcelas", { exact: true })).toHaveCount(0);
+  await editor.getByRole("button", { name: "Salvar alterações" }).click();
+  await expect(sofaRow.locator(".expense-payment")).toHaveText("Crédito");
+
+  const geladeiraRow = page.getByRole("listitem").filter({ has: page.getByRole("heading", { name: "Geladeira antiga" }) });
+  await geladeiraRow.getByRole("button", { name: "Editar" }).click();
+  await editor.getByRole("button", { name: "Salvar alterações" }).click();
+  await expect(editor.getByText("Selecione a forma de pagamento.")).toBeVisible();
+
+  await editor.getByRole("button", { name: "Crédito" }).click();
+  await editor.getByLabel("Parcelas", { exact: true }).fill("4");
+  await expect(editor.locator(".editor-installment-convert")).toHaveText(
+    "Este gasto será convertido em 4 parcelas no crédito.",
+  );
+  await editor.getByRole("button", { name: "Salvar em 4 parcelas" }).click();
+
+  await expect(page.getByText("Gasto parcelado em 4x salvo.")).toBeVisible();
+  const convertedRow = page.getByRole("listitem").filter({ has: page.getByRole("heading", { name: "Geladeira antiga" }) });
+  await expect(convertedRow.locator(".expense-payment")).toHaveText("Crédito");
+  await expect(convertedRow.getByLabel("Parcela 1 de 4")).toHaveText("1/4");
+  await expect(convertedRow.locator(".expense-amount")).toContainText("300,00");
+});
+
+test("rascunhos de voz tratam Pix, Crédito, pagamento ausente e comparação", async ({ page, context }) => {
+  account = null;
+  const email = "voz-pagamento@example.test";
+  profiles.set(email, new Map());
+  accountCategories.set(email, new Set(["Café", "Casa"]));
+  await context.grantPermissions(["microphone"], { origin: url });
+  await page.clock.setFixedTime(new Date(2026, 2, 15, 12));
+
+  let draftPayload = { description: "Lanche rápido", amount: 1500, date: "2026-03-15", category: "Café", paymentMethod: null };
+  await page.route(url + "/api/drafts", (route) => route.fulfill({ json: draftPayload }));
+
+  await page.goto(url);
+  await login(page, email);
+  await page.getByRole("button", { name: "Registrar por voz" }).click();
+  await page.getByRole("button", { name: "Gravar gasto" }).click();
+  const stop = page.getByRole("button", { name: "Parar e interpretar" });
+  await expect(stop).toBeEnabled();
+  await page.waitForTimeout(450);
+  await stop.click();
+
+  const review = page.getByRole("dialog", { name: "Revisar rascunho" });
+  await expect(review.locator(".editor-draft")).toContainText("Selecione a forma de pagamento");
+  await review.getByRole("button", { name: "Pix" }).click();
+  await review.getByRole("button", { name: "Confirmar gasto" }).click();
+  await expect(page.getByRole("heading", { name: "Lanche rápido" })).toBeVisible();
+
+  await page.getByRole("button", { name: "Novo gasto" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Preencher manualmente" }).click();
+  const manual = page.getByRole("dialog", { name: "Novo gasto" });
+  await manual.getByLabel("Descrição", { exact: true }).fill("TV");
+  await manual.getByRole("button", { name: "Débito" }).click();
+
+  draftPayload = { description: "TV nova", amount: 200000, date: "2026-03-15", category: "Casa", paymentMethod: null, installments: 4 };
+  await manual.getByRole("button", { name: "Registrar por voz" }).click();
+  await page.getByRole("button", { name: "Gravar gasto" }).click();
+  await expect(stop).toBeEnabled();
+  await page.waitForTimeout(450);
+  await stop.click();
+
+  const replace = page.getByRole("dialog", { name: "Usar o rascunho da gravação?" });
+  await expect(replace).toContainText("Forma de pagamento");
+  await expect(replace).toContainText("Débito");
+  await expect(replace).toContainText("Crédito");
+  await replace.getByRole("button", { name: "Usar rascunho" }).click();
+
+  await expect(review.getByRole("button", { name: "Crédito" })).toHaveAttribute("aria-pressed", "true");
+  await expect(review.getByLabel("Parcelas", { exact: true })).toHaveValue("4");
+  await review.getByRole("button", { name: "Confirmar 4 parcelas" }).click();
+  await expect(page.getByText("Gasto parcelado em 4x confirmado.")).toBeVisible();
+});
+
+test("histórico exibe selos de pagamento e busca por pagamento", async ({ page }) => {
+  account = null;
+  const email = "busca-pagamento@example.test";
+  profiles.set(
+    email,
+    new Map([
+      ["e1", { id: "e1", description: "Padaria", amount: 1200, date: "2026-03-15", category: "Café", paymentMethod: "pix" }],
+      ["e2", { id: "e2", description: "Livraria", amount: 8900, date: "2026-03-15", category: "Lazer", paymentMethod: "credit" }],
+      ["e3", { id: "e3", description: "Feira", amount: 3500, date: "2026-03-15", category: "Mercado", paymentMethod: "cash" }],
+    ]),
+  );
+  accountCategories.set(email, new Set(["Café", "Lazer", "Mercado"]));
+  await page.clock.setFixedTime(new Date(2026, 2, 15, 12));
+  await page.goto(url);
+  await login(page, email);
+
+  await page.getByRole("button", { name: "Histórico", exact: true }).click();
+  const search = page.getByRole("searchbox", { name: "Buscar no histórico" });
+  await expect(search).toHaveAttribute("placeholder", "Descrição, categoria ou pagamento");
+  await expect(page.locator(".expense-payment")).toHaveText(["Dinheiro", "Crédito", "Pix"]);
+
+  await search.fill("credito");
+  await expect(page.getByRole("heading", { name: "Livraria" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Padaria" })).toHaveCount(0);
+  await expect(page.getByRole("heading", { name: "Feira" })).toHaveCount(0);
+
+  await search.fill("dinheiro");
+  await expect(page.getByRole("heading", { name: "Feira" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Livraria" })).toHaveCount(0);
 });

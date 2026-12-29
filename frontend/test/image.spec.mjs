@@ -24,6 +24,7 @@ async function confirmExpense(page, description, category) {
   await expect(editor.getByLabel("Valor (R$)", { exact: true })).toBeFocused();
   await editor.getByLabel("Valor (R$)", { exact: true }).fill("23,45");
   await editor.getByLabel("Descrição").fill(description);
+  await editor.getByRole("button", { name: "Pix" }).click();
   await editor.getByLabel("Categoria", { exact: true }).selectOption(category);
   await editor.getByRole("button", { name: "Confirmar gasto" }).click();
   await expect(page.getByRole("heading", { name: description })).toBeVisible();

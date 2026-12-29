@@ -486,7 +486,8 @@
   color: var(--muted);
   font-size: 0.8125rem;
 }
-.expense-installment {
+.expense-installment,
+.expense-payment {
   display: inline-flex;
   align-items: center;
   padding: 0.05rem 0.45rem;
@@ -497,6 +498,10 @@
   font-weight: 700;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
+}
+.expense-payment {
+  color: var(--ink);
+  font-weight: 620;
 }
 .expense-amount {
   min-inline-size: 0;

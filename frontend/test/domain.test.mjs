@@ -1,6 +1,15 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { cents, periodRows, movePeriod, totals, localDate, splitInstallments } from "../src/domain.ts";
+import {
+  cents,
+  detectPaymentMethod,
+  localDate,
+  movePeriod,
+  paymentMethodLabel,
+  periodRows,
+  splitInstallments,
+  totals,
+} from "../src/domain.ts";
 import { encodeWav } from "../src/wav.ts";
 import { HttpError } from "../src/api.ts";
 
@@ -13,10 +22,18 @@ test("aviso de excesso de solicitações preserva a mensagem do limite de voz", 
   assert.equal(voice.message, "O limite de voz foi atingido. Você pode digitar o gasto.");
 });
 
-test("códigos de categoria pessoal mapeiam mensagens específicas", () => {
+test("códigos de categoria pessoal e pagamento mapeiam mensagens específicas", () => {
   assert.equal(new HttpError(409, "category-already-exists").message, "Essa categoria pessoal já existe.");
   assert.equal(new HttpError(409, "category-in-use").message, "Não é possível excluir uma categoria pessoal que possui gastos.");
   assert.equal(new HttpError(400, "category-not-found").message, "Selecione uma categoria pessoal cadastrada.");
+  assert.equal(
+    new HttpError(400, "installments-require-credit").message,
+    "O parcelamento está disponível apenas para pagamentos no crédito.",
+  );
+  assert.equal(
+    new HttpError(409, "expense-already-installment").message,
+    "Este gasto já faz parte de um parcelamento.",
+  );
 });
 
 test("valores em centavos sem arredondar centavos extras", () => {
@@ -124,4 +141,23 @@ test("splitInstallments divide centavos, preserva resto nas primeiras parcelas e
     { number: 3, amount: 2000, date: "2027-02-10" },
   ]);
   assert.deepEqual(splitInstallments(2, 3, "2026-03-15"), []);
+});
+
+test("paymentMethodLabel e detectPaymentMethod reconhecem formas de pagamento sem ambiguidade", () => {
+  assert.equal(paymentMethodLabel("pix"), "Pix");
+  assert.equal(paymentMethodLabel("credit"), "Crédito");
+  assert.equal(paymentMethodLabel("debit"), "Débito");
+  assert.equal(paymentMethodLabel("cash"), "Dinheiro");
+  assert.equal(paymentMethodLabel(""), "");
+  assert.equal(paymentMethodLabel(null), "");
+  assert.equal(paymentMethodLabel(undefined), "");
+
+  assert.equal(detectPaymentMethod("Café no pix"), "pix");
+  assert.equal(detectPaymentMethod("Compra no CRÉDITO"), "credit");
+  assert.equal(detectPaymentMethod("Passagem no debito"), "debit");
+  assert.equal(detectPaymentMethod("Pão em espécie"), "cash");
+  assert.equal(detectPaymentMethod("Feira no dinheiro em espécie"), "cash");
+  assert.equal(detectPaymentMethod("Pixelado"), null);
+  assert.equal(detectPaymentMethod("Pix ou crédito"), null);
+  assert.equal(detectPaymentMethod("Almoço executivo"), null);
 });
