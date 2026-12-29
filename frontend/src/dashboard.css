@@ -478,6 +478,26 @@
 }
 
 .expense-main > span { color: var(--muted); font-size: 0.8125rem; }
+.expense-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.25rem 0.45rem;
+  color: var(--muted);
+  font-size: 0.8125rem;
+}
+.expense-installment {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.05rem 0.45rem;
+  border-radius: 20rem;
+  background: var(--soft);
+  color: var(--green);
+  font-size: 0.75rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
 .expense-amount {
   min-inline-size: 0;
   font-size: 0.9375rem;

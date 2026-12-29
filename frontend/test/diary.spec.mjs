@@ -138,6 +138,58 @@ test.beforeAll(async () => {
         res.writeHead(204, { "Cache-Control": "no-store" });
         return res.end();
       }
+      if (path === "/api/expenses/installments" && req.method === "POST") {
+        const payload = JSON.parse(body);
+        if (!categories.has(payload.category)) {
+          res.setHeader("X-Budgeting-Error", "category-not-found");
+          return send({}, 400);
+        }
+        const { id: groupId, description, totalAmount, date, category, installments } = payload;
+        if (!Number.isInteger(installments) || installments < 2 || installments > 48 || !Number.isInteger(totalAmount) || totalAmount < installments) {
+          return send({}, 400);
+        }
+        const [year, month, day] = date.split("-").map(Number);
+        const base = Math.floor(totalAmount / installments);
+        const remainder = totalAmount % installments;
+        const created = [];
+        for (let i = 0; i < installments; i++) {
+          const totalMonths = year * 12 + (month - 1) + i;
+          const targetYear = Math.floor(totalMonths / 12);
+          const targetMonth = (totalMonths % 12) + 1;
+          const lastDay = new Date(Date.UTC(targetYear, targetMonth, 0)).getUTCDate();
+          const targetDay = Math.min(day, lastDay);
+          const row = {
+            id: `${groupId}-${i + 1}`,
+            description,
+            amount: base + (i < remainder ? 1 : 0),
+            date: [
+              String(targetYear).padStart(4, "0"),
+              String(targetMonth).padStart(2, "0"),
+              String(targetDay).padStart(2, "0"),
+            ].join("-"),
+            category,
+            installmentGroup: groupId,
+            installmentNumber: i + 1,
+            installmentTotal: installments,
+          };
+          rows.set(row.id, row);
+          created.push(row);
+        }
+        return send(created, 201);
+      }
+      if (path.startsWith("/api/expenses/installments/") && req.method === "DELETE") {
+        const groupId = decodeURIComponent(path.slice("/api/expenses/installments/".length));
+        let deleted = 0;
+        for (const [id, row] of [...rows.entries()]) {
+          if (row.installmentGroup === groupId) {
+            rows.delete(id);
+            deleted++;
+          }
+        }
+        if (!deleted) return send({}, 404);
+        res.writeHead(204, { "Cache-Control": "no-store" });
+        return res.end();
+      }
       if (path.startsWith("/api/expenses")) {
         if (req.method === "DELETE") {
           if (!rows.delete(path.split("/").pop())) return send({}, 404);
@@ -149,8 +201,19 @@ test.beforeAll(async () => {
           res.setHeader("X-Budgeting-Error", "category-not-found");
           return send({}, 400);
         }
-        rows.set(row.id, row);
-        return send(row, req.method === "POST" ? 201 : 200);
+        const existing = rows.get(row.id);
+        const saved = req.method === "PUT" && existing
+          ? {
+              ...row,
+              ...(existing.installmentGroup ? {
+                installmentGroup: existing.installmentGroup,
+                installmentNumber: existing.installmentNumber,
+                installmentTotal: existing.installmentTotal,
+              } : {}),
+            }
+          : row;
+        rows.set(saved.id, saved);
+        return send(saved, req.method === "POST" ? 201 : 200);
       }
       return send({}, 404);
     }
@@ -1831,4 +1894,155 @@ test("usuário autenticado que abre link de convite permanece no diário sem res
   expect(await page.evaluate(() => location.hash)).toBe("");
   expect(redeemCalls).toBe(0);
   expect(account).toBe(email);
+});
+
+test("parcelamento manual cria parcelas mensais, exibe badge e não estoura mobile 390px", async ({ page }) => {
+  account = null;
+  const email = "parcelado-manual@example.test";
+  profiles.set(email, new Map());
+  accountCategories.set(email, new Set(["Educação"]));
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.clock.setFixedTime(new Date(2026, 2, 15, 12));
+  await page.goto(url);
+  await login(page, email);
+
+  await page.getByRole("button", { name: "Novo gasto" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Preencher manualmente" }).click();
+  await page.getByLabel("Valor (R$)", { exact: true }).fill("300,00");
+  await page.getByLabel("Data", { exact: true }).fill("2026-03-15");
+  await page.getByLabel("Parcelas", { exact: true }).fill("3");
+  await page.getByLabel("Descrição", { exact: true }).fill("Curso fictício");
+  await page.getByLabel("Categoria", { exact: true }).selectOption("Educação");
+
+  await expect(page.locator(".editor-installment-preview")).toHaveText(
+    "3 parcelas de R$ 100,00 · mar/2026 a mai/2026",
+  );
+  const dialogOverflow = await page.getByRole("dialog").evaluate(
+    (el) => el.scrollWidth > el.clientWidth,
+  );
+  expect(dialogOverflow).toBe(false);
+
+  const confirm = page.getByRole("button", { name: "Confirmar 3 parcelas" });
+  await expect(confirm).toBeVisible();
+  await confirm.click();
+
+  await expect(page.getByText("Gasto parcelado em 3x confirmado.")).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Curso fictício" })).toBeVisible();
+  await expect(page.getByLabel("Parcela 1 de 3")).toHaveText("1/3");
+  await expect(page.locator(".expense-amount").first()).toContainText("100,00");
+
+  const pageOverflow = await page.evaluate(
+    () => document.documentElement.scrollWidth > document.documentElement.clientWidth,
+  );
+  expect(pageOverflow).toBe(false);
+
+  await page.getByRole("button", { name: "Histórico", exact: true }).click();
+  await page.getByRole("button", { name: "Próximo mês" }).click();
+  await expect(page.getByRole("heading", { name: "Curso fictício" })).toBeVisible();
+  await expect(page.getByLabel("Parcela 2 de 3")).toHaveText("2/3");
+  await expect(page.locator(".summary > strong").or(page.locator(".expense-amount")).first()).toContainText("100,00");
+});
+
+test("rascunho de voz com parcelas preenche o formulário e cria o parcelamento", async ({ page, context }) => {
+  account = null;
+  const email = "parcelado-voz@example.test";
+  profiles.set(email, new Map());
+  accountCategories.set(email, new Set(["Educação"]));
+  await context.grantPermissions(["microphone"], { origin: url });
+  await page.clock.setFixedTime(new Date(2026, 2, 15, 12));
+  await page.route(url + "/api/drafts", (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({
+        description: "Notebook parcelado",
+        amount: 10000,
+        date: "2026-03-15",
+        category: "Educação",
+        installments: 3,
+      }),
+    }),
+  );
+
+  await page.goto(url);
+  await login(page, email);
+  await page.getByRole("button", { name: "Novo gasto" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Registrar por voz" }).click();
+  await page.getByRole("button", { name: "Gravar gasto" }).click();
+  const stop = page.getByRole("button", { name: "Parar e interpretar" });
+  await expect(stop).toBeEnabled();
+  await page.waitForTimeout(450);
+  await stop.click();
+
+  await expect(page.getByRole("heading", { name: "Revisar rascunho" })).toBeVisible();
+  await expect(page.getByLabel("Parcelas", { exact: true })).toHaveValue("3");
+  await expect(page.locator(".editor-installment-preview")).toHaveText(
+    "1ª de R$ 33,34 e 2 de R$ 33,33 · mar/2026 a mai/2026",
+  );
+  await page.getByRole("button", { name: "Confirmar 3 parcelas" }).click();
+  await expect(page.getByLabel("Parcela 1 de 3")).toHaveText("1/3");
+  await expect(page.locator(".expense-amount").first()).toContainText("33,34");
+
+  await page.getByRole("button", { name: "Histórico", exact: true }).click();
+  await page.getByRole("button", { name: "Próximo mês" }).click();
+  await expect(page.getByLabel("Parcela 2 de 3")).toHaveText("2/3");
+  await expect(page.locator(".expense-amount").first()).toContainText("33,33");
+});
+
+test("edição individual de parcela preserva badge e aviso; exclusão permite só esta ou todas", async ({ page }) => {
+  account = null;
+  const email = "parcelado-editar-excluir@example.test";
+  const groupId = "00000000-0000-4000-8000-000000000048";
+  profiles.set(
+    email,
+    new Map([
+      ["p1", {
+        id: "p1", description: "Bicicleta", amount: 15000, date: "2026-03-15", category: "Lazer",
+        installmentGroup: groupId, installmentNumber: 1, installmentTotal: 3,
+      }],
+      ["p2", {
+        id: "p2", description: "Bicicleta", amount: 15000, date: "2026-04-15", category: "Lazer",
+        installmentGroup: groupId, installmentNumber: 2, installmentTotal: 3,
+      }],
+      ["p3", {
+        id: "p3", description: "Bicicleta", amount: 15000, date: "2026-05-15", category: "Lazer",
+        installmentGroup: groupId, installmentNumber: 3, installmentTotal: 3,
+      }],
+    ]),
+  );
+  accountCategories.set(email, new Set(["Lazer"]));
+  await page.clock.setFixedTime(new Date(2026, 2, 15, 12));
+  await page.goto(url);
+  await login(page, email);
+
+  await page.getByRole("button", { name: "Histórico", exact: true }).click();
+  await page.getByRole("button", { name: "Editar" }).click();
+  await expect(page.getByLabel("Parcelas", { exact: true })).toHaveCount(0);
+  await expect(page.locator(".editor-installment-note")).toHaveText(
+    "Parcela 1/3 — alterações valem apenas para esta parcela.",
+  );
+  await page.getByLabel("Descrição", { exact: true }).fill("Bicicleta parcela 1");
+  await page.getByRole("button", { name: "Salvar alterações" }).click();
+  await expect(page.getByRole("heading", { name: "Bicicleta parcela 1" })).toBeVisible();
+  await expect(page.getByLabel("Parcela 1 de 3")).toHaveText("1/3");
+
+  await page.getByRole("button", { name: "Excluir" }).click();
+  await expect(page.getByText("Excluir esta parcela ou todo o parcelamento?")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Excluir todas (3)" })).toBeVisible();
+  await page.getByRole("button", { name: "Excluir só esta" }).click();
+  await expect(page.getByText("Parcela excluída.")).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Bicicleta parcela 1" })).toHaveCount(0);
+
+  await page.getByRole("button", { name: "Próximo mês" }).click();
+  await expect(page.getByRole("heading", { name: "Bicicleta" })).toBeVisible();
+  await expect(page.getByLabel("Parcela 2 de 3")).toHaveText("2/3");
+
+  await page.getByRole("button", { name: "Excluir" }).click();
+  await expect(page.getByRole("button", { name: "Excluir todas (2)" })).toBeVisible();
+  await page.getByRole("button", { name: "Excluir todas (2)" }).click();
+  await expect(page.getByText("Parcelamento excluído.")).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Bicicleta" })).toHaveCount(0);
+
+  await page.getByRole("button", { name: "Próximo mês" }).click();
+  await expect(page.getByRole("heading", { name: "Bicicleta" })).toHaveCount(0);
 });

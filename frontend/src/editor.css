@@ -74,6 +74,29 @@
 }
 
 .editor-form #editor-date { min-height: 3.5rem; }
+.editor-form #editor-date { min-height: 3.5rem; }
+.editor-installments-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+.editor-installments-hint {
+  color: var(--muted);
+  font-size: 0.8125rem;
+}
+.editor-installment-preview,
+.editor-installment-note {
+  margin: 0;
+  padding: 0.625rem 0.875rem;
+  border-radius: 0.875rem;
+  background: var(--soft);
+  color: var(--green);
+  font-size: 0.875rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
 .editor-form input[aria-invalid="true"],
 .editor-form select[aria-invalid="true"] { border-color: var(--editor-danger); }
 .editor-field-error { color: var(--editor-danger); font-size: 0.8125rem; font-weight: 600; }

@@ -274,10 +274,14 @@ function Book({ diary }: { diary: Diary }) {
     navigate("history");
   }
 
-  function finishEditing(savedDate?: string) {
+  function finishEditing(savedDate?: string, savedInstallments?: number) {
     if (savedDate) {
       const { start, end } = periodBounds(period, date);
-      const text = editor?.expense ? "Alterações salvas" : "Gasto confirmado";
+      const text = editor?.expense
+        ? "Alterações salvas"
+        : savedInstallments && savedInstallments >= 2
+          ? `Gasto parcelado em ${savedInstallments}x confirmado`
+          : "Gasto confirmado";
       setNotice(savedDate < localDate(start) || savedDate > localDate(end)
         ? { text: `${text} para ${periodName("day", savedDate)}.`, date: savedDate }
         : { text: `${text}.` });
@@ -298,6 +302,15 @@ function Book({ diary }: { diary: Diary }) {
   }
 
   const expenses = data?.expenses || [];
+  const installmentCounts = new Map<string, number>();
+  for (const row of expenses) {
+    if (row.installmentGroup) {
+      installmentCounts.set(
+        row.installmentGroup,
+        (installmentCounts.get(row.installmentGroup) ?? 0) + 1,
+      );
+    }
+  }
   const rows = periodRows(expenses, period, date);
   const groups = totals(rows);
   const total = groups.reduce((sum, [, value]) => sum + value, 0);
@@ -325,6 +338,8 @@ function Book({ diary }: { diary: Diary }) {
         onClear={() => (recent ? setHomeCategory : setHistoryCategory)(null)}
         onEdit={(expense) => openEditor("manual", expense)}
         onDelete={diary.deleteExpense}
+        onDeleteGroup={diary.deleteInstallmentGroup}
+        installmentCounts={installmentCounts}
         periodLabel={periodName(period, date)}
         recent={recent}
         headingRef={recent ? recentHeading : undefined}

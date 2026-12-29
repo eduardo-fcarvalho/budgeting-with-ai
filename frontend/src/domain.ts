@@ -4,12 +4,16 @@ export type Expense = {
   amount: number;
   date: string;
   category: string;
+  installmentGroup?: string | null;
+  installmentNumber?: number | null;
+  installmentTotal?: number | null;
 };
 export type Draft = {
   description: string | null;
   amount: number | null;
   date: string | null;
   category: string | null;
+  installments?: number | null;
 };
 export type Snapshot = {
   expenses: Expense[];
@@ -96,4 +100,51 @@ export function totals(rows: Expense[]) {
   return [...groups].sort(
     (a, b) => b[1] - a[1] || a[0].localeCompare(b[0], "pt-BR"),
   );
+}
+
+function daysInMonth(year: number, month: number) {
+  if (month === 2) {
+    const leap = (year % 4 === 0 && year % 100 !== 0) || year % 400 === 0;
+    return leap ? 29 : 28;
+  }
+  return month === 4 || month === 6 || month === 9 || month === 11 ? 30 : 31;
+}
+
+export function splitInstallments(
+  totalCents: number,
+  installments: number,
+  firstDate: string,
+): { number: number; amount: number; date: string }[] {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(firstDate);
+  if (
+    !match ||
+    !Number.isInteger(installments) ||
+    installments < 1 ||
+    !Number.isInteger(totalCents) ||
+    totalCents < installments
+  ) {
+    return [];
+  }
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  const base = Math.floor(totalCents / installments);
+  const remainder = totalCents % installments;
+  const result: { number: number; amount: number; date: string }[] = [];
+  for (let i = 0; i < installments; i++) {
+    const totalMonths = year * 12 + (month - 1) + i;
+    const targetYear = Math.floor(totalMonths / 12);
+    const targetMonth = (totalMonths % 12) + 1;
+    const targetDay = Math.min(day, daysInMonth(targetYear, targetMonth));
+    result.push({
+      number: i + 1,
+      amount: base + (i < remainder ? 1 : 0),
+      date: [
+        String(targetYear).padStart(4, "0"),
+        String(targetMonth).padStart(2, "0"),
+        String(targetDay).padStart(2, "0"),
+      ].join("-"),
+    });
+  }
+  return result;
 }

@@ -389,11 +389,46 @@ export function useDiary() {
       }),
     );
   }
+  function saveInstallments(input: {
+    id: string;
+    description: string;
+    totalAmount: number;
+    date: string;
+    category: string;
+    installments: number;
+  }) {
+    return mutate<Expense[]>(
+      "expenses/installments",
+      "POST",
+      JSON.stringify(input),
+      (previous, saved) => {
+        const savedIds = new Set(saved.map((row) => row.id));
+        return {
+          ...previous,
+          expenses: [
+            ...previous.expenses.filter((row) => !savedIds.has(row.id)),
+            ...saved,
+          ],
+        };
+      },
+    );
+  }
   function deleteExpense(id: string) {
     return mutate<void>("expenses/" + id, "DELETE", undefined, (previous) => ({
       ...previous,
       expenses: previous.expenses.filter((expense) => expense.id !== id),
     }));
+  }
+  function deleteInstallmentGroup(groupId: string) {
+    return mutate<void>(
+      "expenses/installments/" + encodeURIComponent(groupId),
+      "DELETE",
+      undefined,
+      (previous) => ({
+        ...previous,
+        expenses: previous.expenses.filter((expense) => expense.installmentGroup !== groupId),
+      }),
+    );
   }
   function createCategory(name: string) {
     const trimmed = name.trim();
@@ -425,7 +460,7 @@ export function useDiary() {
   }
   return {
     marker, data, busy, online, voice, notice, refresh, retrySync, login, redeemInvite, logout, mutate,
-    saveExpense, deleteExpense, createCategory, deleteCategory,
+    saveExpense, saveInstallments, deleteExpense, deleteInstallmentGroup, createCategory, deleteCategory,
     syncFailed: notice === pendingSyncNotice,
   };
 }
