@@ -1,8 +1,8 @@
-# Budgeting
+# Ecoa (Budgeting)
 
 Diário pessoal de gastos em reais, com conferência de lançamentos ditados e consulta offline no celular.
 
-O piloto está em avaliação local. Eduardo aprovou o visual do redesenho do Diário de gastos.
+O piloto (**Ecoa**, com novo logo de recibo + onda de voz em `#173E36` e `#DCF39B`, [Issue #52](https://github.com/eduardo-fcarvalho/budgeting-with-ai/issues/52)) está em avaliação local. Eduardo aprovou o visual do redesenho.
 A consulta do histórico durante falhas temporárias foi validada em navegador.
 O Diário confirma gastos salvos ou excluídos mesmo quando a atualização do histórico falha.
 As categorias pessoais passam a ser criadas e removidas manualmente antes do registro de gastos.
