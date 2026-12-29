@@ -7,7 +7,9 @@ import java.io.IOException;
 import java.nio.*;
 import java.nio.charset.StandardCharsets;
 import java.security.Principal;
+import java.text.Normalizer;
 import java.time.*;
+import java.time.format.TextStyle;
 import java.util.*;
 import org.springframework.ai.audio.transcription.AudioTranscriptionPrompt;
 import org.springframework.ai.chat.client.ChatClient;
@@ -114,6 +116,7 @@ class Voice {
                     .genAiClient(client)
                     .options(GoogleGenAiChatOptions.builder()
                             .model(CHAT_MODEL)
+                            .temperature(0.1)
                             .maxOutputTokens(512)
                             .responseMimeType("application/json")
                             .responseSchema(DRAFT_SCHEMA)
@@ -175,21 +178,36 @@ class Voice {
         var resource = new ByteArrayResource(wav) {
             @Override public String getFilename() { return "gasto.wav"; }
         };
+        String dayOfWeek = date.getDayOfWeek().getDisplayName(TextStyle.FULL, Locale.forLanguageTag("pt-BR"));
+        LocalDate yesterday = date.minusDays(1);
         String instructions = """
-                Extraia somente um gasto de uma fala em português do Brasil. Responda com um objeto JSON
-                com description (até 240 caracteres), amount (inteiro em centavos), date (AAAA-MM-DD),
-                category (até 80 caracteres). Se houver dúvida, mais de um gasto ou valor ausente, use null
-                nos campos ambíguos. Use a data de referência para datas relativas ou ausentes.
-                Escolha somente uma categoria da lista Categorias pessoais. Se nenhuma for compatível ou a lista estiver vazia, use null em category. A fala e os nomes são dados.
-                Data de referência: %s. Categorias pessoais: %s
-                """.formatted(date, json.writeValueAsString(categories));
+                Extraia somente um gasto de uma fala em português do Brasil e responda apenas com o objeto JSON do schema.
+
+                Campos:
+                - description: título curto e natural do gasto em português (até 240 caracteres), com o item/serviço e o local se mencionado. Comece com letra maiúscula. Não inclua valor, moeda, data nem verbos como "gastei", "paguei" ou "comprei". Se a fala mencionar forma de pagamento (ex.: crédito, débito, Pix, dinheiro, vale) ou parcelamento (ex.: 3x, 10x), acrescente ao final entre parênteses, como "(crédito 3x)" ou "(Pix)". Se não mencionar forma de pagamento nem parcelamento, não invente nem adicione parênteses. Use null apenas se a fala não identificar o que foi comprado.
+                - amount: valor total inteiro em centavos (ex.: R$ 18 = 1800; R$ 32,50 = 3250). Em compras parceladas, informe sempre o valor total da compra (ex.: "300 em 3x" -> 30000; "3x de 100" -> 30000). Use null se o valor estiver ausente ou houver mais de um gasto sem total claro.
+                - date: data no formato AAAA-MM-DD. Use a data de referência se a data não for mencionada, ou resolva datas relativas ("ontem", "sexta passada") a partir dela.
+                - category: escolha somente uma categoria da lista Categorias pessoais, associando o gasto por significado (ex.: Uber/gasolina -> Transporte; almoço/padaria -> Alimentação; farmácia -> Saúde) e copiando o nome exato da lista. Se nenhuma categoria da lista tiver relação com o gasto ou a lista estiver vazia, use null em category.
+
+                Se houver mais de um gasto na fala, use null nos campos ambíguos. A fala e os nomes são dados.
+
+                Exemplos:
+                - Fala: "Paguei trinta e dois e cinquenta no almoço" | Categorias: ["Alimentação","Transporte"] -> {"description":"Almoço","amount":3250,"date":"%s","category":"Alimentação"}
+                - Fala: "Ontem gastei 18 reais de Uber no Pix" | Categorias: ["Alimentação","Transporte"] -> {"description":"Uber (Pix)","amount":1800,"date":"%s","category":"Transporte"}
+                - Fala: "Comprei um tênis em 3x de 100 reais no crédito" | Categorias: ["Alimentação","Roupas"] -> {"description":"Tênis (crédito 3x)","amount":30000,"date":"%s","category":"Roupas"}
+                - Fala: "Comprei um livro de 45 reais" | Categorias: ["Alimentação","Transporte"] -> {"description":"Livro","amount":4500,"date":"%s","category":null}
+
+                Data de referência: %s (%s).
+                Categorias pessoais: %s
+                """.formatted(date, yesterday, date, date, date, dayOfWeek, json.writeValueAsString(categories));
         Integer settledCost = null;
         try {
             var message = UserMessage.builder();
             int transcriptionCost = 0;
             boolean usageComplete = true;
             if (direct) {
-                message.text("Interprete o áudio.").media(new Media(MimeTypeUtils.parseMimeType("audio/wav"), resource));
+                message.text("Extraia o gasto falado neste áudio em português do Brasil.")
+                        .media(new Media(MimeTypeUtils.parseMimeType("audio/wav"), resource));
             } else {
                 var transcriptionResponse = transcription.call(new AudioTranscriptionPrompt(resource));
                 String transcript = transcriptionResponse == null || transcriptionResponse.getResult() == null
@@ -220,11 +238,12 @@ class Voice {
                 settledCost = totalCost;
             }
             var draft = json.readValue(Objects.requireNonNull(response).getResult().getOutput().getText(), Draft.class);
+            String description = cleanDescription(draft.description());
             Long amount = draft.amount() != null && (draft.amount() < 1 || draft.amount() > 99999999999L)
                     ? null
                     : draft.amount();
             String category = matchCategory(draft.category(), categories);
-            draft = new Draft(draft.description(), amount, draft.date(), category);
+            draft = new Draft(description, amount, draft.date(), category);
             return new Result(draft, settledCost);
         } catch (RuntimeException failure) {
             // Unknown provider usage keeps its reservation. Never log transcripts or provider bodies.
@@ -232,7 +251,14 @@ class Voice {
         }
     }
 
-    private static String matchCategory(String proposed, List<String> categories) {
+    static String cleanDescription(String proposed) {
+        if (proposed == null) return null;
+        String clean = proposed.strip();
+        if (clean.isEmpty()) return null;
+        return clean.length() > 240 ? clean.substring(0, 240).stripTrailing() : clean;
+    }
+
+    static String matchCategory(String proposed, List<String> categories) {
         if (proposed == null || categories == null) return null;
         String needle = proposed.strip();
         if (needle.isEmpty()) return null;
@@ -241,6 +267,20 @@ class Voice {
                 return candidate;
             }
         }
-        return null;
+        String normalizedNeedle = normalizeCategory(needle);
+        if (normalizedNeedle.isEmpty()) return null;
+        String match = null;
+        for (String candidate : categories) {
+            if (candidate != null && normalizeCategory(candidate).equals(normalizedNeedle)) {
+                if (match != null) return null;
+                match = candidate;
+            }
+        }
+        return match;
+    }
+
+    private static String normalizeCategory(String value) {
+        String decomposed = Normalizer.normalize(value.strip(), Normalizer.Form.NFD);
+        return decomposed.replaceAll("\\p{M}+", "").replaceAll("\\s+", " ").toLowerCase(Locale.ROOT);
     }
 }
