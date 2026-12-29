@@ -194,6 +194,9 @@ test.beforeAll(async () => {
           return send({}, 409);
         }
         const payload = JSON.parse(body);
+        if (payload.id !== expenseId) {
+          return send({}, 400);
+        }
         if (!categories.has(payload.category)) {
           res.setHeader("X-Budgeting-Error", "category-not-found");
           return send({}, 400);

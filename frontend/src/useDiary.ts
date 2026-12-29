@@ -425,6 +425,7 @@ export function useDiary() {
       `expenses/${input.id}/installments`,
       "PUT",
       JSON.stringify({
+        id: input.id,
         description: input.description,
         totalAmount: input.totalAmount,
         date: input.date,
