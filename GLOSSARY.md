@@ -1,6 +1,6 @@
 # Gastos pessoais
 
-**Gasto** é uma despesa confirmada por uma pessoa, com descrição, valor em reais, data e categoria.
+**Gasto** é uma despesa confirmada por uma pessoa, com descrição, valor em reais, data, categoria e forma de pagamento (`Pix`, `Crédito`, `Débito` ou `Dinheiro`).
 
 **Rascunho** é a proposta editável de um gasto. Descartá-lo preserva o histórico e as categorias.
 

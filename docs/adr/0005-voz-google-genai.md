@@ -9,7 +9,8 @@ chave estiver em branco, o registro manual de gastos e o histórico offline
 continuam ativos e a rota de voz responde `503`.
 
 A variável `VOICE_PATH` escolhe entre dois caminhos para propor um rascunho de
-gasto com descrição, valor em centavos, data, categoria pessoal e número opcional
+gasto com descrição, valor em centavos, data, categoria pessoal, forma de pagamento
+(`paymentMethod`, ver [ADR 0009](0009-forma-de-pagamento.md)) e número opcional
 de parcelas (`installments`, ver [ADR 0008](0008-parcelamento-mensal.md)). O padrão
 inicial é `direct`, com `gemini-3.5-flash-lite` recebendo o áudio `audio/wav`
 inline, saída estruturada por JSON Schema (`application/json`), temperatura baixa
