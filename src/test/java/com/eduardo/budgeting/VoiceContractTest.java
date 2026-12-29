@@ -124,9 +124,19 @@ class VoiceContractTest {
         assertThat(extractReq.path()).contains("/models/gemini-3.5-flash-lite:generateContent");
         var extractJson = json.readTree(extractReq.body());
         assertThat(extractReq.body()).contains("42,90");
-        assertThat(extractReq.body())
-                .contains("Escolha somente uma categoria da lista Categorias pessoais. Se nenhuma for compatível ou a lista estiver vazia, use null em category.")
+        String extractPrompt = extractJson.at("/systemInstruction/parts/0/text").asString();
+        assertThat(extractPrompt)
+                .contains("título curto e natural do gasto em português (até 240 caracteres)")
+                .contains("Não inclua valor, moeda, data nem verbos como \"gastei\", \"paguei\" ou \"comprei\"")
+                .contains("forma de pagamento")
+                .contains("parcelamento")
+                .contains("Se não mencionar forma de pagamento nem parcelamento, não invente nem adicione parênteses.")
+                .contains("Em compras parceladas, informe sempre o valor total da compra")
+                .contains("escolha somente uma categoria da lista Categorias pessoais, associando o gasto por significado")
+                .contains("Se nenhuma categoria da lista tiver relação com o gasto ou a lista estiver vazia, use null em category.")
+                .contains("Data de referência: 2026-11-23 (segunda-feira).")
                 .doesNotContain("proponha uma nova");
+        assertThat(extractJson.at("/generationConfig/temperature").asDouble()).isCloseTo(0.1, within(1e-6));
         assertThat(extractJson.at("/generationConfig/responseMimeType").asString()).isEqualTo("application/json");
         assertThat(extractJson.at("/generationConfig/maxOutputTokens").asInt()).isEqualTo(512);
         assertThat(extractJson.at("/generationConfig/thinkingConfig/thinkingLevel").asString()).isEqualTo("MINIMAL");
@@ -143,6 +153,8 @@ class VoiceContractTest {
         var directInline = directJson.at("/contents/0/parts/1/inlineData");
         assertThat(directInline.get("mimeType").asString()).isEqualTo("audio/wav");
         assertThat(directInline.get("data").asString()).isEqualTo(base64Audio);
+        assertThat(directJson.at("/systemInstruction/parts/0/text").asString()).isEqualTo(extractPrompt);
+        assertThat(directJson.at("/generationConfig/temperature").asDouble()).isCloseTo(0.1, within(1e-6));
         assertThat(directJson.at("/generationConfig/responseMimeType").asString()).isEqualTo("application/json");
         assertThat(directJson.at("/generationConfig/maxOutputTokens").asInt()).isEqualTo(512);
         assertThat(directJson.at("/generationConfig/thinkingConfig/thinkingLevel").asString()).isEqualTo("MINIMAL");
@@ -230,6 +242,32 @@ class VoiceContractTest {
 
         var caseMatch = voice.interpret(wav(), LocalDate.of(2026, 11, 23), List.of("RESTAURANTES"), Voice.Path.direct);
         assertThat(caseMatch.draft().category()).isEqualTo("RESTAURANTES");
+    }
+
+    @Test void matchCategoryHandlesAccentsExtraSpacesAndAmbiguity() {
+        assertThat(Voice.matchCategory("Alimentacao", List.of("Alimentação", "Transporte")))
+                .isEqualTo("Alimentação");
+        assertThat(Voice.matchCategory("  Alimentacao  ", List.of("Alimentação")))
+                .isEqualTo("Alimentação");
+        assertThat(Voice.matchCategory("  Saude   pessoal ", List.of("Saúde pessoal")))
+                .isEqualTo("Saúde pessoal");
+        assertThat(Voice.matchCategory("Cafe", List.of("Café", "Cafê"))).isNull();
+        assertThat(Voice.matchCategory("Café", List.of("Café", "Cafê"))).isEqualTo("Café");
+        assertThat(Voice.matchCategory("   ", List.of("Alimentação"))).isNull();
+        assertThat(Voice.matchCategory(null, List.of("Alimentação"))).isNull();
+        assertThat(Voice.matchCategory("Alimentação", null)).isNull();
+    }
+
+    @Test void cleanDescriptionTrimsBlanksAndLimitsTo240Chars() {
+        assertThat(Voice.cleanDescription("  Almoço na padaria  ")).isEqualTo("Almoço na padaria");
+        assertThat(Voice.cleanDescription(null)).isNull();
+        assertThat(Voice.cleanDescription("")).isNull();
+        assertThat(Voice.cleanDescription("   \t\n  ")).isNull();
+
+        String exact = "a".repeat(240);
+        assertThat(Voice.cleanDescription(exact)).isEqualTo(exact);
+        assertThat(Voice.cleanDescription("b".repeat(250))).hasSize(240).isEqualTo("b".repeat(240));
+        assertThat(Voice.cleanDescription("  " + "c".repeat(238) + "   extra")).isEqualTo("c".repeat(238));
     }
 
     @Test void invalidAudioAndExhaustedBudgetNeverReachTheProvider() throws Exception {
