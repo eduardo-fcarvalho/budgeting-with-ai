@@ -10,8 +10,16 @@ na avaliação local. O uso da PWA nos dois celulares ainda precisa ser validado
 - Instruções para agentes, fluxo de revisão, guardrails, glossário, briefing e decisão sobre o isolamento
   dos históricos. A [PoC](../../poc/README.md) preserva o backend anterior, o Compose com MySQL e os materiais dos testes.
 - PWA React com login por sessão e dados separados por titular. O diário permite criar, editar e excluir
-  gastos em reais, consultar por mês e somar por categoria. O histórico sincronizado fica disponível para
-  consulta offline e durante falhas temporárias do servidor. O logout limpa a cópia local.
+  gastos em reais (à vista ou em parcelas mensais de `2` a `48`), consultar por mês e somar por categoria pessoal.
+  O histórico sincronizado fica disponível para consulta offline e durante falhas temporárias do servidor.
+  O logout limpa a cópia local.
+- Parcelamento mensal de gastos (`V4__installments.sql`) com divisão exata em centavos (resto nas primeiras
+  parcelas) e datas avançadas mês a mês via `plusMonths(i - 1)`. `POST /api/expenses/installments` grava o
+  grupo em transação com UUID determinístico e idempotência (`409 expense-retry-conflict` em divergência),
+  `DELETE /api/expenses/installments/{groupId}` exclui o parcelamento inteiro e `PUT /api/expenses/{id}`
+  edita uma parcela preservando os metadados do grupo. O rascunho por voz extrai `installments` (`2..48`)
+  com valor total em centavos em `amount`, sem repetir o número de parcelas na descrição.
+  [ADR 0008](../adr/0008-parcelamento-mensal.md) · [Issue #48](https://github.com/eduardo-fcarvalho/budgeting-with-ai/issues/48)
 - Categorias pessoais gerenciadas manualmente em **Ajustes** (`POST` e `DELETE /api/categories`), com resposta `409`
   para duplicidade ou categoria pessoal com gastos vinculados, e validação em `POST`/`PUT /api/expenses`
   exigindo categoria pessoal cadastrada (`400 category-not-found`). O rascunho por voz só propõe categorias
@@ -92,8 +100,8 @@ independentes. [Cabeçalhos do Fly Proxy](https://docs.fly.io/networking/request
 | Verificação | O que cobre |
 | --- | --- |
 | Guardrails | Regras dos hooks e proteção das migrações Flyway existentes na base do PR. |
-| API | Sessões e isolamento (incluindo cookie `Max-Age=7776000`), convites temporários (`POST /api/invites/redeem` com CSRF e cota), cabeçalhos HTTP de segurança (`CSP`, `HSTS` quando `COOKIE_SECURE=true`, `Referrer-Policy`, `Permissions-Policy`, `X-Frame-Options`), cadastro e exclusão manual de categorias pessoais (`409` duplicada/em uso e `400` inexistente em gastos), filtros SQL em `GET /api/expenses`, cotas públicas de login e sessão, checagem de prontidão (`/readyz` com `200`, `503` sem PostgreSQL e `401` em `HEAD`), limites de gastos em centavos, repetição e rollback, contrato de voz restrito a categorias cadastradas com provedor simulado e reserva concorrente no PostgreSQL. |
-| PWA | Tela **Criar conta** aberta por `#convite=<token>` (com limpeza do fragmento da barra de endereços), gestão de categorias pessoais em **Ajustes**, instalação da PWA (**Adicionar à tela inicial** em **Ajustes** e na barra lateral desktop com prompt nativo, instruções iOS e ocultação em modo standalone), seleção estrita no editor manual e em rascunhos de voz, modo manual quando a voz está desativada (Início, **Novo gasto**, editor e atalho sem microfone), valores e períodos, edição e rascunhos, consulta offline e recuperação após falhas HTTP ou limite de sessão, logout e revogação de sessão na reconexão ou com falha na limpeza local. |
+| API | Sessões e isolamento (incluindo cookie `Max-Age=7776000`), convites temporários (`POST /api/invites/redeem` com CSRF e cota), cabeçalhos HTTP de segurança (`CSP`, `HSTS` quando `COOKIE_SECURE=true`, `Referrer-Policy`, `Permissions-Policy`, `X-Frame-Options`), cadastro e exclusão manual de categorias pessoais (`409` duplicada/em uso e `400` inexistente em gastos), filtros SQL em `GET /api/expenses`, parcelamento mensal (`POST /api/expenses/installments` com divisão de centavos, idempotência e `409 expense-retry-conflict`, `DELETE /api/expenses/installments/{groupId}`, edição individual preservando metadados do grupo e isolamento por titular), cotas públicas de login e sessão, checagem de prontidão (`/readyz` com `200`, `503` sem PostgreSQL e `401` em `HEAD`), limites de gastos em centavos, repetição e rollback, contrato de voz restrito a categorias pessoais cadastradas com extração opcional de `installments` (`2..48`) em provedor simulado e reserva concorrente no PostgreSQL. |
+| PWA | Tela **Criar conta** aberta por `#convite=<token>` (com limpeza do fragmento da barra de endereços), gestão de categorias pessoais em **Ajustes**, instalação da PWA (**Adicionar à tela inicial** em **Ajustes** e na barra lateral desktop com prompt nativo, instruções iOS e ocultação em modo standalone), seleção estrita no editor manual e em rascunhos de voz, criação e conferência de parcelamento mensal (edição individual preservando o grupo e exclusão de uma parcela ou do parcelamento inteiro), modo manual quando a voz está desativada (Início, **Novo gasto**, editor e atalho sem microfone), valores e períodos, edição e rascunhos, consulta offline e recuperação após falhas HTTP ou limite de sessão, logout e revogação de sessão na reconexão ou com falha na limpeza local. |
 | Imagem | Login, criação manual de categoria pessoal e registro de gasto persistidos, zero violações de CSP, consulta offline e troca de conta no mesmo navegador com a aplicação empacotada. A checagem de prontidão `/readyz` acompanha a disponibilidade do PostgreSQL durante a pausa e a recuperação do banco. |
 | Recuperação sob demanda | Backup de dados fictícios, restauração em banco vazio, exclusão das sessões e dos convites (`invite`) e teto de voz esgotado no mês UTC. |
 

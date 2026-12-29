@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from "react";
 import { HttpError, message } from "./api";
 import { CategoryDot } from "./Breakdown";
-import { cents, localDate, money, type Draft, type Expense } from "./domain";
+import { cents, localDate, money, splitInstallments, type Draft, type Expense } from "./domain";
 import { Icon } from "./Icon";
 import type { useDiary } from "./useDiary";
 import { VoiceRecorder } from "./VoiceRecorder";
@@ -15,7 +15,45 @@ type EditorFields = {
   price: string;
   date: string;
   category: string;
+  installments: string;
 };
+
+const monthFormat = new Intl.DateTimeFormat("pt-BR", { month: "short" });
+
+function shortMonthYear(isoDate: string) {
+  const [year, month] = isoDate.split("-");
+  const label = monthFormat
+    .format(new Date(Number(year), Number(month) - 1, 15))
+    .replace(/\.$/, "")
+    .toLocaleLowerCase("pt-BR");
+  return `${label}/${year}`;
+}
+
+function parseInstallments(value: string): number | null {
+  const trimmed = value.trim();
+  if (!/^\d+$/.test(trimmed)) return null;
+  const count = Number(trimmed);
+  return Number.isInteger(count) && count >= 1 && count <= 48 ? count : null;
+}
+
+function installmentLabel(value: string) {
+  const count = parseInstallments(value);
+  if (count === null) return value.trim();
+  return count >= 2 ? `${count}x` : "À vista";
+}
+
+function installmentPreviewText(totalCents: number, count: number, firstDate: string) {
+  const parts = splitInstallments(totalCents, count, firstDate);
+  if (parts.length < 2) return "";
+  const range = `${shortMonthYear(parts[0].date)} a ${shortMonthYear(parts[parts.length - 1].date)}`;
+  const remainder = totalCents % count;
+  if (remainder === 0) {
+    return `${count} parcelas de ${money(parts[0].amount)} · ${range}`;
+  }
+  const restCount = count - remainder;
+  const firstLabel = remainder === 1 ? "1ª" : String(remainder);
+  return `${firstLabel} de ${money(parts[0].amount)} e ${restCount} de ${money(parts[remainder].amount)} · ${range}`;
+}
 
 function inputPrice(amount: number | null | undefined) {
   return amount ? (amount / 100).toFixed(2).replace(".", ",") : "";
@@ -45,7 +83,7 @@ export function ExpenseEditor({
   diary: ReturnType<typeof useDiary>;
   expense: Expense | null;
   mode: Mode;
-  done: (savedDate?: string) => void;
+  done: (savedDate?: string, savedInstallments?: number) => void;
   onManageCategories?: () => void;
 }) {
   const voiceDisabled = diary.voice === false;
@@ -57,6 +95,7 @@ export function ExpenseEditor({
   const [price, setPrice] = useState(inputPrice(expense?.amount));
   const [date, setDate] = useState(initialDate);
   const [category, setCategory] = useState(expense?.category || "");
+  const [installments, setInstallments] = useState("1");
   const [appliedDraft, setAppliedDraft] = useState<EditorFields | null>(null);
   const [draftToReview, setDraftToReview] = useState<EditorFields | null>(null);
   const [confirmClose, setConfirmClose] = useState(false);
@@ -71,27 +110,40 @@ export function ExpenseEditor({
   const saveButton = useRef<HTMLButtonElement>(null);
   const saveError = useRef<HTMLParagraphElement>(null);
   const amount = cents(price);
+  const installmentCount = parseInstallments(installments);
   const cleanCategory = category.trim();
   const original = appliedDraft ?? {
     description: expense?.description ?? "",
     price: inputPrice(expense?.amount),
     date: initialDate,
     category: expense?.category ?? "",
+    installments: "1",
   };
   const changed =
     description.trim() !== original.description.trim() ||
     (amount === null ? price.trim() !== original.price : amount !== cents(original.price)) ||
     date !== original.date ||
-    cleanCategory !== original.category.trim();
+    cleanCategory !== original.category.trim() ||
+    (!expense && installments.trim() !== original.installments.trim());
   const draftReady = appliedDraft !== null;
   const activeView: Mode = voiceDisabled && view === "voice" ? "manual" : view;
   const showVoiceUnavailable = voiceDisabled && fromVoice && !draftReady;
   const decision = confirmClose ? "close" : draftToReview ? "replace" : null;
+  const proposedInstallmentCount = draftToReview ? parseInstallments(draftToReview.installments) : null;
+  const showInstallmentsComparison = Boolean(
+    !expense &&
+      draftToReview &&
+      ((installmentCount !== null && installmentCount >= 2) ||
+        (proposedInstallmentCount !== null && proposedInstallmentCount >= 2)),
+  );
   const comparison = draftToReview && [
     ["Valor", displayPrice(price), displayPrice(draftToReview.price)],
     ["Data", date.split("-").reverse().join("/"), draftToReview.date.split("-").reverse().join("/")],
     ["Descrição", description.trim(), draftToReview.description.trim()],
     ["Categoria", cleanCategory, draftToReview.category.trim()],
+    ...(showInstallmentsComparison
+      ? [["Parcelas", installmentLabel(installments), installmentLabel(draftToReview.installments)]]
+      : []),
   ];
   const categories = diary.data?.categories ?? [];
   const selectedCategory = categories.includes(cleanCategory) ? cleanCategory : "";
@@ -99,6 +151,13 @@ export function ExpenseEditor({
   const fields = {
     price: amount ? "" : "Informe um valor positivo com até duas casas decimais, como 1.234,56.",
     date: date ? "" : "Selecione a data do gasto.",
+    installments: expense
+      ? ""
+      : installmentCount === null
+        ? "Informe um número inteiro de parcelas entre 1 e 48."
+        : installmentCount >= 2 && amount !== null && amount < installmentCount
+          ? `O valor total deve ser de pelo menos ${money(installmentCount)} para ${installmentCount} parcelas.`
+          : "",
     description: description.trim() ? "" : "Informe uma descrição.",
     category: selectedCategory
       ? ""
@@ -106,6 +165,15 @@ export function ExpenseEditor({
         ? "Cadastre uma categoria pessoal antes de confirmar."
         : "Selecione uma categoria pessoal cadastrada.",
   };
+  const preview =
+    !expense &&
+    installmentCount !== null &&
+    installmentCount >= 2 &&
+    amount !== null &&
+    amount >= installmentCount &&
+    /^\d{4}-\d{2}-\d{2}$/.test(date)
+      ? installmentPreviewText(amount, installmentCount, date)
+      : "";
   const issues = Object.entries(fields).filter(([, issue]) => issue);
   const invalid = (field: keyof typeof fields) => Boolean(attempt && fields[field]);
   const hint = (field: keyof typeof fields) => invalid(field) ? (
@@ -196,6 +264,7 @@ export function ExpenseEditor({
     setPrice(draft.price);
     setDate(draft.date);
     setCategory(draft.category);
+    setInstallments(draft.installments);
     setAppliedDraft(draft);
     show("manual");
   }
@@ -206,6 +275,13 @@ export function ExpenseEditor({
       price: inputPrice(draft.amount),
       date: draft.date || localDate(),
       category: matchCategory(draft.category, categories),
+      installments:
+        draft.installments != null &&
+        Number.isInteger(draft.installments) &&
+        draft.installments >= 2 &&
+        draft.installments <= 48
+          ? String(draft.installments)
+          : "1",
     };
     if (changed) setDraftToReview(proposed);
     else applyDraft(proposed);
@@ -236,14 +312,26 @@ export function ExpenseEditor({
     }
     setSaving(true);
     try {
-      const saved = await diary.saveExpense({
-        id,
-        description: description.trim(),
-        amount,
-        date,
-        category: selectedCategory,
-      }, Boolean(expense));
-      done(saved.date);
+      if (!expense && installmentCount !== null && installmentCount >= 2) {
+        const saved = await diary.saveInstallments({
+          id,
+          description: description.trim(),
+          totalAmount: amount,
+          date,
+          category: selectedCategory,
+          installments: installmentCount,
+        });
+        done(saved[0]?.date ?? date, installmentCount);
+      } else {
+        const saved = await diary.saveExpense({
+          id,
+          description: description.trim(),
+          amount,
+          date,
+          category: selectedCategory,
+        }, Boolean(expense));
+        done(saved.date);
+      }
     } catch (err) {
       setError(err instanceof HttpError && err.status === 503
         ? "Falha temporária ao salvar o gasto. Os campos foram mantidos. Tente novamente."
@@ -358,6 +446,41 @@ export function ExpenseEditor({
               {hint("date")}
             </div>
           </div>
+          {!expense && (
+            <div className="editor-field">
+              <div className="editor-installments-row">
+                <label htmlFor="editor-installments">Parcelas</label>
+                <small className="editor-installments-hint" id="editor-installments-hint">1 = à vista</small>
+              </div>
+              <input
+                id="editor-installments"
+                type="number"
+                min={1}
+                max={48}
+                step={1}
+                inputMode="numeric"
+                value={installments}
+                onChange={(event) => setInstallments(event.target.value)}
+                aria-invalid={invalid("installments")}
+                aria-describedby={
+                  invalid("installments")
+                    ? "editor-installments-hint editor-installments-error"
+                    : "editor-installments-hint"
+                }
+              />
+              {hint("installments")}
+              {preview && (
+                <p className="editor-installment-preview" role="status">
+                  {preview}
+                </p>
+              )}
+            </div>
+          )}
+          {expense && expense.installmentNumber && expense.installmentTotal ? (
+            <p className="editor-installment-note" role="note">
+              Parcela {expense.installmentNumber}/{expense.installmentTotal} — alterações valem apenas para esta parcela.
+            </p>
+          ) : null}
           <div className="editor-field">
             <label htmlFor="editor-description">Descrição</label>
             <input
@@ -436,7 +559,13 @@ export function ExpenseEditor({
               className="primary"
               disabled={saving || diary.busy || !diary.online}
             >
-              {saving ? "Salvando…" : expense ? "Salvar alterações" : "Confirmar gasto"}
+              {saving
+                ? "Salvando…"
+                : expense
+                  ? "Salvar alterações"
+                  : installmentCount !== null && installmentCount >= 2
+                    ? `Confirmar ${installmentCount} parcelas`
+                    : "Confirmar gasto"}
               {!saving && <Icon name="check" />}
             </button>
             {draftReady ? (

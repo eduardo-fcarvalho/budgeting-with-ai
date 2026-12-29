@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { cents, periodRows, movePeriod, totals, localDate } from "../src/domain.ts";
+import { cents, periodRows, movePeriod, totals, localDate, splitInstallments } from "../src/domain.ts";
 import { encodeWav } from "../src/wav.ts";
 import { HttpError } from "../src/api.ts";
 
@@ -100,4 +100,28 @@ test("WAV PCM mono tem duração limitada, taxa e tamanhos corretos", async () =
   assert.equal(v.getUint32(40, true), 30 * 16000 * 2);
   assert.equal(blob.size, 30 * 16000 * 2 + 44);
   assert.equal(v.getInt16(44, true), 16384);
+});
+
+test("splitInstallments divide centavos, preserva resto nas primeiras parcelas e ajusta fim de mês", () => {
+  assert.deepEqual(splitInstallments(30000, 3, "2026-03-15"), [
+    { number: 1, amount: 10000, date: "2026-03-15" },
+    { number: 2, amount: 10000, date: "2026-04-15" },
+    { number: 3, amount: 10000, date: "2026-05-15" },
+  ]);
+  assert.deepEqual(splitInstallments(10000, 3, "2026-01-31"), [
+    { number: 1, amount: 3334, date: "2026-01-31" },
+    { number: 2, amount: 3333, date: "2026-02-28" },
+    { number: 3, amount: 3333, date: "2026-03-31" },
+  ]);
+  assert.deepEqual(splitInstallments(10001, 3, "2024-01-31"), [
+    { number: 1, amount: 3334, date: "2024-01-31" },
+    { number: 2, amount: 3334, date: "2024-02-29" },
+    { number: 3, amount: 3333, date: "2024-03-31" },
+  ]);
+  assert.deepEqual(splitInstallments(6000, 3, "2026-12-10"), [
+    { number: 1, amount: 2000, date: "2026-12-10" },
+    { number: 2, amount: 2000, date: "2027-01-10" },
+    { number: 3, amount: 2000, date: "2027-02-10" },
+  ]);
+  assert.deepEqual(splitInstallments(2, 3, "2026-03-15"), []);
 });

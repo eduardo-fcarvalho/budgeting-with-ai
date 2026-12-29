@@ -23,6 +23,8 @@ export function ExpenseHistory({
   onClear,
   onEdit,
   onDelete,
+  onDeleteGroup,
+  installmentCounts,
   periodLabel,
   recent = false,
   onHistory,
@@ -36,6 +38,8 @@ export function ExpenseHistory({
   onClear: () => void;
   onEdit: (expense: Expense) => void;
   onDelete: (id: string) => Promise<void>;
+  onDeleteGroup?: (groupId: string) => Promise<void>;
+  installmentCounts?: Map<string, number>;
   periodLabel?: string;
   recent?: boolean;
   onHistory?: () => void;
@@ -47,7 +51,7 @@ export function ExpenseHistory({
   const deleteTrigger = useRef<string | null>(null);
   const [deleting, setDeleting] = useState<string | null>(null);
   const [deleteError, setDeleteError] = useState("");
-  const [deleted, setDeleted] = useState(false);
+  const [deletedMessage, setDeletedMessage] = useState("");
   const [search, setSearch] = useState("");
   const query = normalizeSearch(search.trim());
   const matchingRows = query ? rows.filter((row) =>
@@ -62,13 +66,27 @@ export function ExpenseHistory({
     else groups.set(row.date, [row]);
   }
 
-  async function remove(id: string) {
+  async function remove(id: string, isInstallment = false) {
     setDeleteError("");
     try {
       await onDelete(id);
       deleteTrigger.current = null;
       setDeleting(null);
-      setDeleted(true);
+      setDeletedMessage(isInstallment ? "Parcela excluída." : "Gasto excluído.");
+      heading.current?.focus();
+    } catch (error) {
+      setDeleteError(message(error));
+    }
+  }
+
+  async function removeGroup(groupId: string) {
+    if (!onDeleteGroup) return;
+    setDeleteError("");
+    try {
+      await onDeleteGroup(groupId);
+      deleteTrigger.current = null;
+      setDeleting(null);
+      setDeletedMessage("Parcelamento excluído.");
       heading.current?.focus();
     } catch (error) {
       setDeleteError(message(error));
@@ -108,7 +126,7 @@ export function ExpenseHistory({
         </div>
       )}
       <div className="history-feedback" role="status">
-        {deleted ? "Gasto excluído." : ""}
+        {deletedMessage}
       </div>
       {!ready || !visibleRows.length ? (
         <div className="dashboard-empty">
@@ -129,7 +147,14 @@ export function ExpenseHistory({
             <div className="expense-day" key={date}>
               <h3><time dateTime={date}>{dateFormat.format(new Date(date + "T12:00:00"))}</time></h3>
               <ul className="expense-list">
-                {expenses.map((row) => (
+                {expenses.map((row) => {
+                  const groupCount = row.installmentGroup
+                    ? (installmentCounts?.get(row.installmentGroup) ?? 0)
+                    : 0;
+                  const canDeleteGroup = Boolean(
+                    row.installmentGroup && groupCount > 1 && onDeleteGroup,
+                  );
+                  return (
                   <li key={row.id} className="expense-item">
                     <span
                       className="expense-icon"
@@ -138,19 +163,50 @@ export function ExpenseHistory({
                     ><Icon name="receipt" /></span>
                     <div className="expense-main">
                       <h4 id={`${title}-${row.id}`}>{row.description}</h4>
-                      <span>{row.category}</span>
+                      <div className="expense-meta">
+                        <span>{row.category}</span>
+                        {row.installmentNumber && row.installmentTotal ? (
+                          <span
+                            className="expense-installment"
+                            aria-label={`Parcela ${row.installmentNumber} de ${row.installmentTotal}`}
+                          >
+                            {row.installmentNumber}/{row.installmentTotal}
+                          </span>
+                        ) : null}
+                      </div>
                     </div>
                     <strong className="expense-amount">{money(row.amount)}</strong>
                     {online && (
                       deleting === row.id ? (
                         <div className="expense-confirm">
-                          <span>Excluir este gasto?</span>
-                          <button
-                            type="button"
-                            className="danger"
-                            disabled={busy}
-                            onClick={() => void remove(row.id)}
-                          >Sim, excluir</button>
+                          <span>
+                            {canDeleteGroup
+                              ? "Excluir esta parcela ou todo o parcelamento?"
+                              : "Excluir este gasto?"}
+                          </span>
+                          {canDeleteGroup ? (
+                            <>
+                              <button
+                                type="button"
+                                className="danger"
+                                disabled={busy}
+                                onClick={() => void remove(row.id, true)}
+                              >Excluir só esta</button>
+                              <button
+                                type="button"
+                                className="danger"
+                                disabled={busy}
+                                onClick={() => void removeGroup(row.installmentGroup!)}
+                              >{`Excluir todas (${groupCount})`}</button>
+                            </>
+                          ) : (
+                            <button
+                              type="button"
+                              className="danger"
+                              disabled={busy}
+                              onClick={() => void remove(row.id)}
+                            >Sim, excluir</button>
+                          )}
                           <button
                             type="button"
                             className="text"
@@ -187,7 +243,7 @@ export function ExpenseHistory({
                             }}
                             onClick={() => {
                               deleteTrigger.current = row.id;
-                              setDeleted(false);
+                              setDeletedMessage("");
                               setDeleteError("");
                               setDeleting(row.id);
                             }}
@@ -196,7 +252,8 @@ export function ExpenseHistory({
                       )
                     )}
                   </li>
-                ))}
+                  );
+                })}
               </ul>
             </div>
           ))}
