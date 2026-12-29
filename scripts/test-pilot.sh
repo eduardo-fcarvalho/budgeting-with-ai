@@ -99,6 +99,14 @@ values ('10000000-0000-4000-8000-000000000001', 'Mercado');
 insert into expense (owner, id, description, amount, date, category_key)
 values ('10000000-0000-4000-8000-000000000001', '20000000-0000-4000-8000-000000000001',
         'Gasto fictício', 4290, '2026-11-23', 'mercado');
+insert into expense (owner, id, description, amount, date, category_key,
+                     installment_group, installment_number, installment_total)
+values ('10000000-0000-4000-8000-000000000001', '20000000-0000-4000-8000-000000000002',
+        'Parcelado fictício', 5000, '2026-11-23', 'mercado',
+        '40000000-0000-4000-8000-000000000001', 1, 2),
+       ('10000000-0000-4000-8000-000000000001', '20000000-0000-4000-8000-000000000003',
+        'Parcelado fictício', 5000, '2026-12-23', 'mercado',
+        '40000000-0000-4000-8000-000000000001', 2, 2);
 insert into spring_session values
     ('30000000-0000-4000-8000-000000000001', '30000000-0000-4000-8000-000000000002',
      0, 0, 7776000, 9999999999999, '10000000-0000-4000-8000-000000000001');
@@ -123,7 +131,15 @@ begin
         select 1 from expense e join category c on c.owner=e.owner and c.normalized=e.category_key
         where e.owner='10000000-0000-4000-8000-000000000001'
               and e.amount=4290 and e.date='2026-11-23' and c.name='Mercado'
+              and e.installment_group is null
     ) then raise exception 'Dados do diário divergiram após restaurar'; end if;
+    if (select count(*) from expense e join category c on c.owner=e.owner and c.normalized=e.category_key
+        where e.owner='10000000-0000-4000-8000-000000000001'
+              and e.installment_group='40000000-0000-4000-8000-000000000001'
+              and e.installment_total=2 and c.name='Mercado'
+              and ((e.installment_number=1 and e.amount=5000 and e.date='2026-11-23')
+                   or (e.installment_number=2 and e.amount=5000 and e.date='2026-12-23'))) <> 2
+    then raise exception 'Parcelamento divergiu após restaurar'; end if;
     if exists (select 1 from spring_session) or exists (select 1 from spring_session_attributes)
     then raise exception 'A restauração recuperou sessões antigas'; end if;
     if exists (select 1 from invite)
