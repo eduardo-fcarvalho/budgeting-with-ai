@@ -6,15 +6,18 @@ O piloto está em avaliação local. Eduardo aprovou o visual do redesenho do Di
 A consulta do histórico durante falhas temporárias foi validada em navegador.
 O Diário confirma gastos salvos ou excluídos mesmo quando a atualização do histórico falha.
 As categorias pessoais passam a ser criadas e removidas manualmente antes do registro de gastos.
+Gastos podem ser registrados à vista ou parcelados mensalmente (`2` a `48` parcelas), inclusive a partir de rascunhos por voz.
 O piloto limita as consultas de sessão e as tentativas de login, gera convites temporários via CLI, mantém a sessão logada por 90 dias e aplica cabeçalhos HTTP de segurança (`CSP`, `HSTS`, `Referrer-Policy` e `Permissions-Policy`).
 A configuração do Fly.io verifica se o piloto consegue acessar o PostgreSQL.
 A validação nos dois celulares e a decisão de publicação seguem pendentes.
 Consulte o [registro do piloto](docs/versoes/piloto.md), o [briefing](docs/briefing.md), a
-[decisão sobre categorias manuais e filtros](docs/adr/0006-categorias-manuais-e-filtros.md) e a
-[decisão sobre convite temporário e sessão](docs/adr/0007-convite-temporario-e-sessao.md).
+[decisão sobre categorias manuais e filtros](docs/adr/0006-categorias-manuais-e-filtros.md), a
+[decisão sobre convite temporário e sessão](docs/adr/0007-convite-temporario-e-sessao.md) e a
+[decisão sobre parcelamento mensal](docs/adr/0008-parcelamento-mensal.md) ([Issue #48](https://github.com/eduardo-fcarvalho/budgeting-with-ai/issues/48)).
 
 No celular, **Ajustes** gerencia as categorias pessoais (`POST` e `DELETE /api/categories`) e **Novo gasto**
-oferece registro manual e por voz com seleção restrita às categorias cadastradas. O painel mostra os totais
+oferece registro manual e por voz com seleção restrita às categorias cadastradas e suporte a parcelamento
+mensal (edição individual preservando o grupo e exclusão da parcela ou do parcelamento inteiro). O painel mostra os totais
 por categoria pessoal no dia, semana, mês ou ano selecionado e permite filtrar o histórico na interface ou
 via `GET /api/expenses` (`from`, `to`, `category`, `q`, `minAmount`, `maxAmount`), mantendo a carga completa
 sem parâmetros para a cópia offline. O tema pode ser claro ou escuro. Quando a PWA ainda não está instalada,
