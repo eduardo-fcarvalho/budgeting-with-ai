@@ -36,7 +36,7 @@ na avaliação local. O uso da PWA nos dois celulares ainda precisa ser validado
   voz (`Voice.java`) extrai `paymentMethod` (limpando parênteses da descrição, zerando `installments`
   para `pix`/`debit`/`cash` e inferindo `credit` quando houver parcelas sem forma), e a PWA exibe
   seletor com reconhecimento automático na descrição e parcelamento condicional ao crédito.
-  [ADR 0009](../adr/0009-forma-de-pagamento.md)
+  [ADR 0009](../adr/0009-forma-de-pagamento.md) · [Issue #50](https://github.com/eduardo-fcarvalho/budgeting-with-ai/issues/50)
 - `GET /api/expenses` aceita filtros opcionais em SQL (`from`, `to`, `category`, `paymentMethod`, `q`, `minAmount`, `maxAmount`)
   e preserva a listagem completa sem parâmetros para a sincronização offline da PWA.
   [ADR 0006](../adr/0006-categorias-manuais-e-filtros.md) · [Issue #31](https://github.com/eduardo-fcarvalho/budgeting-with-ai/issues/31)

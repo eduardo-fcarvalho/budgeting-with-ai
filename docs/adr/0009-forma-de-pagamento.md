@@ -30,4 +30,4 @@ Na PWA, o editor de gastos exibe um seletor obrigatório de forma de pagamento (
 `Débito` ou `Dinheiro`). Ao digitar na descrição, a interface reconhece automaticamente indicações
 de forma de pagamento para pré-selecionar o campo, e as opções de parcelamento ficam visíveis apenas
 quando `Crédito` está selecionado. [Roteiro do piloto](../versoes/piloto.md#entregue) ·
-[ADR 0005](0005-voz-google-genai.md) · [ADR 0008](0008-parcelamento-mensal.md)
+[ADR 0005](0005-voz-google-genai.md) · [ADR 0008](0008-parcelamento-mensal.md) · [Issue #50](https://github.com/eduardo-fcarvalho/budgeting-with-ai/issues/50)
