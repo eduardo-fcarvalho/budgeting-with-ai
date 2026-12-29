@@ -11,6 +11,7 @@ import java.time.LocalDate;
 import java.util.*;
 import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.*;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -32,8 +33,11 @@ class VoiceContractTest {
     private static final String SCHEMA = "voice_test_" + UUID.randomUUID().toString().replace("-", "");
     private static HttpServer server;
     private static final List<RecordedRequest> requests = new CopyOnWriteArrayList<>();
+    private static final String DEFAULT_DRAFT_JSON = "{\"amount\":4290,\"category\":\"Restaurantes\",\"date\":\"2026-11-22\",\"description\":\"Almoço\",\"installments\":null}";
+    private static final ObjectMapper PROVIDER_JSON = new ObjectMapper();
     private static final AtomicBoolean failExtraction = new AtomicBoolean();
     private static final AtomicBoolean omitUsage = new AtomicBoolean();
+    private static final AtomicReference<String> extractionPayload = new AtomicReference<>(DEFAULT_DRAFT_JSON);
     @LocalServerPort int port;
     @Autowired JdbcClient db;
     @Autowired PasswordEncoder encoder;
@@ -57,9 +61,10 @@ class VoiceContractTest {
             String usageJson = omitUsage.get() ? "" : transcription
                     ? ",\"usageMetadata\":{\"promptTokenCount\":1000,\"candidatesTokenCount\":20,\"totalTokenCount\":1020}"
                     : ",\"usageMetadata\":{\"promptTokenCount\":100,\"candidatesTokenCount\":50,\"totalTokenCount\":150}";
+            String escapedPayload = PROVIDER_JSON.writeValueAsString(extractionPayload.get());
             String response = failure ? "{\"error\":{\"code\":502,\"message\":\"upstream failure\"}}" : transcription
                     ? "{\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"Ontem paguei 42,90 no restaurante\"}]},\"finishReason\":\"STOP\"}],\"modelVersion\":\"gemini-3.5-transcribe\"" + usageJson + "}"
-                    : "{\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"{\\\"amount\\\":4290,\\\"category\\\":\\\"Restaurantes\\\",\\\"date\\\":\\\"2026-11-22\\\",\\\"description\\\":\\\"Almoço\\\"}\"}]},\"finishReason\":\"STOP\"}],\"modelVersion\":\"gemini-3.5-flash-lite\"" + usageJson + "}";
+                    : "{\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"text\":" + escapedPayload + "}]},\"finishReason\":\"STOP\"}],\"modelVersion\":\"gemini-3.5-flash-lite\"" + usageJson + "}";
             byte[] bytes = response.getBytes(StandardCharsets.UTF_8);
             exchange.getResponseHeaders().set("Content-Type", "application/json");
             exchange.sendResponseHeaders(failure ? 502 : 200, bytes.length);
@@ -83,6 +88,7 @@ class VoiceContractTest {
         requests.clear();
         failExtraction.set(false);
         omitUsage.set(false);
+        extractionPayload.set(DEFAULT_DRAFT_JSON);
     }
 
     @AfterEach void clearBudget() {
@@ -129,9 +135,12 @@ class VoiceContractTest {
                 .contains("título curto e natural do gasto em português (até 240 caracteres)")
                 .contains("Não inclua valor, moeda, data nem verbos como \"gastei\", \"paguei\" ou \"comprei\"")
                 .contains("forma de pagamento")
-                .contains("parcelamento")
-                .contains("Se não mencionar forma de pagamento nem parcelamento, não invente nem adicione parênteses.")
+                .contains("installments")
+                .contains("Não coloque o número de parcelas na descrição (use o campo installments).")
+                .contains("Se não mencionar forma de pagamento, não invente nem adicione parênteses.")
                 .contains("Em compras parceladas, informe sempre o valor total da compra")
+                .contains("\"Tênis (crédito)\"")
+                .doesNotContain("crédito 3x")
                 .contains("escolha somente uma categoria da lista Categorias pessoais, associando o gasto por significado")
                 .contains("Se nenhuma categoria da lista tiver relação com o gasto ou a lista estiver vazia, use null em category.")
                 .contains("Data de referência: 2026-11-23 (segunda-feira).")
@@ -146,6 +155,7 @@ class VoiceContractTest {
         assertThat(extractSchema.has("amount")).isTrue();
         assertThat(extractSchema.has("date")).isTrue();
         assertThat(extractSchema.has("category")).isTrue();
+        assertThat(extractSchema.has("installments")).isTrue();
 
         var directReq = requests.get(2);
         assertThat(directReq.path()).contains("/models/gemini-3.5-flash-lite:generateContent");
@@ -164,6 +174,7 @@ class VoiceContractTest {
         assertThat(directSchema.has("amount")).isTrue();
         assertThat(directSchema.has("date")).isTrue();
         assertThat(directSchema.has("category")).isTrue();
+        assertThat(directSchema.has("installments")).isTrue();
     }
 
     @Test void spendingCapBlocksNextReservationAndRefundsUnusedBalance() {
@@ -256,6 +267,39 @@ class VoiceContractTest {
         assertThat(Voice.matchCategory("   ", List.of("Alimentação"))).isNull();
         assertThat(Voice.matchCategory(null, List.of("Alimentação"))).isNull();
         assertThat(Voice.matchCategory("Alimentação", null)).isNull();
+    }
+
+    @Test void cleanInstallmentsEnforcesRangeAndMinimumTotal() {
+        assertThat(Voice.cleanInstallments(null, 30000L)).isNull();
+        assertThat(Voice.cleanInstallments(1, 30000L)).isNull();
+        assertThat(Voice.cleanInstallments(0, 30000L)).isNull();
+        assertThat(Voice.cleanInstallments(49, 30000L)).isNull();
+        assertThat(Voice.cleanInstallments(3, 2L)).isNull();
+        assertThat(Voice.cleanInstallments(3, 30000L)).isEqualTo(3);
+        assertThat(Voice.cleanInstallments(3, null)).isEqualTo(3);
+    }
+
+    @Test void draftReturnsValidInstallmentsAndDropsOutOfRangeValues() throws Exception {
+        extractionPayload.set("{\"amount\":30000,\"category\":\"Roupas\",\"date\":\"2026-11-23\",\"description\":\"Tênis (crédito)\",\"installments\":3}");
+        var valid = voice.interpret(wav(), LocalDate.of(2026, 11, 23), List.of("Roupas"), Voice.Path.direct);
+        assertThat(valid.draft().description()).isEqualTo("Tênis (crédito)");
+        assertThat(valid.draft().amount()).isEqualTo(30000L);
+        assertThat(valid.draft().category()).isEqualTo("Roupas");
+        assertThat(valid.draft().installments()).isEqualTo(3);
+
+        var browser = login();
+        assertThat(browser.request("POST", "/api/categories", "application/json",
+                json.writeValueAsString(new Expenses.CategoryInput("Roupas")), null).statusCode()).isEqualTo(201);
+        var endpointValid = draft(browser, wav());
+        assertThat(endpointValid.statusCode()).isEqualTo(200);
+        assertThat(json.readTree(endpointValid.body()).get("installments").asInt()).isEqualTo(3);
+
+        extractionPayload.set("{\"amount\":30000,\"category\":\"Roupas\",\"date\":\"2026-11-23\",\"description\":\"Tênis (crédito)\",\"installments\":49}");
+        var outOfRange = voice.interpret(wav(), LocalDate.of(2026, 11, 23), List.of("Roupas"), Voice.Path.direct);
+        assertThat(outOfRange.draft().installments()).isNull();
+        var endpointInvalid = draft(browser, wav());
+        assertThat(endpointInvalid.statusCode()).isEqualTo(200);
+        assertThat(json.readTree(endpointInvalid.body()).get("installments").isNull()).isTrue();
     }
 
     @Test void cleanDescriptionTrimsBlanksAndLimitsTo240Chars() {

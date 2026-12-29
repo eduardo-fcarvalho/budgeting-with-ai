@@ -497,6 +497,173 @@ class DiaryTest {
         assertThat(ready.headers().firstValue("Strict-Transport-Security")).isEmpty();
     }
 
+    @Test void installmentsSplitExactlyWithRemainderAndClampMonthEndDates() throws Exception {
+        var browser = login(UUID.randomUUID());
+        createCategory(browser, "Roupas");
+        createCategory(browser, "Eletrônicos");
+
+        UUID exactGroup = UUID.randomUUID();
+        String exactBody = json.writeValueAsString(new Expenses.InstallmentInput(
+                exactGroup, "Tênis fictício (crédito)", 30000L, LocalDate.of(2026, 2, 10), "Roupas", 3));
+        var exactRes = browser.request("POST", "/api/expenses/installments", "application/json", exactBody, null);
+        assertThat(exactRes.statusCode()).isEqualTo(201);
+        var exactSaved = json.readTree(exactRes.body());
+        assertThat(exactSaved.size()).isEqualTo(3);
+        for (int i = 0; i < 3; i++) {
+            var item = exactSaved.get(i);
+            assertThat(item.get("description").asString()).isEqualTo("Tênis fictício (crédito)");
+            assertThat(item.get("amount").asLong()).isEqualTo(10000L);
+            assertThat(item.get("date").asString()).isEqualTo(LocalDate.of(2026, 2 + i, 10).toString());
+            assertThat(item.get("category").asString()).isEqualTo("Roupas");
+            assertThat(item.get("installmentGroup").asString()).isEqualTo(exactGroup.toString());
+            assertThat(item.get("installmentNumber").asInt()).isEqualTo(i + 1);
+            assertThat(item.get("installmentTotal").asInt()).isEqualTo(3);
+        }
+
+        UUID remainderGroup = UUID.randomUUID();
+        String remainderBody = json.writeValueAsString(new Expenses.InstallmentInput(
+                remainderGroup, "Fone fictício (crédito)", 10000L, LocalDate.of(2026, 1, 31), "Eletrônicos", 3));
+        var remainderRes = browser.request("POST", "/api/expenses/installments", "application/json", remainderBody, null);
+        assertThat(remainderRes.statusCode()).isEqualTo(201);
+        var remainderSaved = json.readTree(remainderRes.body());
+        assertThat(remainderSaved.size()).isEqualTo(3);
+        var amounts = List.of(
+                remainderSaved.get(0).get("amount").asLong(),
+                remainderSaved.get(1).get("amount").asLong(),
+                remainderSaved.get(2).get("amount").asLong());
+        var dates = List.of(
+                remainderSaved.get(0).get("date").asString(),
+                remainderSaved.get(1).get("date").asString(),
+                remainderSaved.get(2).get("date").asString());
+        assertThat(amounts).containsExactly(3334L, 3333L, 3333L);
+        assertThat(dates).containsExactly("2026-01-31", "2026-02-28", "2026-03-31");
+        for (int i = 0; i < 3; i++) {
+            var item = remainderSaved.get(i);
+            assertThat(item.get("installmentGroup").asString()).isEqualTo(remainderGroup.toString());
+            assertThat(item.get("installmentNumber").asInt()).isEqualTo(i + 1);
+            assertThat(item.get("installmentTotal").asInt()).isEqualTo(3);
+        }
+    }
+
+    @Test void installmentRetryIsIdempotentAndRejectsConflictsWithoutChangingSavedGroup() throws Exception {
+        var browser = login(UUID.randomUUID());
+        createCategory(browser, "Roupas");
+        createCategory(browser, "Outro");
+
+        UUID groupId = UUID.randomUUID();
+        LocalDate date = LocalDate.of(2026, 3, 15);
+        String original = json.writeValueAsString(new Expenses.InstallmentInput(
+                groupId, "Jaqueta fictícia (crédito)", 30000L, date, "Roupas", 3));
+        var first = browser.request("POST", "/api/expenses/installments", "application/json", original, null);
+        var retry = browser.request("POST", "/api/expenses/installments", "application/json", original, null);
+        assertThat(first.statusCode()).isEqualTo(201);
+        assertThat(retry.statusCode()).isEqualTo(201);
+        assertThat(json.readTree(browser.read("/api/expenses")).size()).isEqualTo(3);
+
+        String differentPayload = json.writeValueAsString(new Expenses.InstallmentInput(
+                groupId, "Jaqueta alterada", 35000L, date, "Outro", 3));
+        String differentCount = json.writeValueAsString(new Expenses.InstallmentInput(
+                groupId, "Jaqueta fictícia (crédito)", 30000L, date, "Roupas", 2));
+        for (String conflictBody : List.of(differentPayload, differentCount)) {
+            var conflict = browser.request("POST", "/api/expenses/installments", "application/json", conflictBody, null);
+            assertThat(conflict.statusCode()).isEqualTo(409);
+            assertThat(conflict.headers().firstValue("X-Budgeting-Error")).contains("expense-retry-conflict");
+        }
+
+        var saved = json.readTree(browser.read("/api/expenses"));
+        assertThat(saved.size()).isEqualTo(3);
+        for (var item : saved) {
+            assertThat(item.get("description").asString()).isEqualTo("Jaqueta fictícia (crédito)");
+            assertThat(item.get("amount").asLong()).isEqualTo(10000L);
+            assertThat(item.get("category").asString()).isEqualTo("Roupas");
+            assertThat(item.get("installmentGroup").asString()).isEqualTo(groupId.toString());
+            assertThat(item.get("installmentTotal").asInt()).isEqualTo(3);
+        }
+    }
+
+    @Test void installmentsRejectInvalidCountsTotalsAndMissingOrOtherAccountCategories() throws Exception {
+        var a = login(UUID.randomUUID());
+        var b = login(UUID.randomUUID());
+        createCategory(a, "Mercado");
+        createCategory(b, "Privada");
+
+        LocalDate date = LocalDate.of(2026, 4, 1);
+        List<Expenses.InstallmentInput> invalidInputs = List.of(
+                new Expenses.InstallmentInput(UUID.randomUUID(), "Poucas parcelas", 1000L, date, "Mercado", 1),
+                new Expenses.InstallmentInput(UUID.randomUUID(), "Muitas parcelas", 10000L, date, "Mercado", 49),
+                new Expenses.InstallmentInput(UUID.randomUUID(), "Valor menor que parcelas", 2L, date, "Mercado", 3));
+        for (var input : invalidInputs) {
+            var res = a.request("POST", "/api/expenses/installments", "application/json",
+                    json.writeValueAsString(input), null);
+            assertThat(res.statusCode()).isEqualTo(400);
+        }
+
+        for (String category : List.of("Inexistente", "Privada")) {
+            var input = new Expenses.InstallmentInput(UUID.randomUUID(), "Categoria inválida", 3000L, date, category, 3);
+            var res = a.request("POST", "/api/expenses/installments", "application/json",
+                    json.writeValueAsString(input), null);
+            assertThat(res.statusCode()).isEqualTo(400);
+            assertThat(res.headers().firstValue("X-Budgeting-Error")).contains("category-not-found");
+        }
+        assertThat(a.read("/api/expenses")).isEqualTo("[]");
+    }
+
+    @Test void installmentsIsolateAccountsAndSupportSingleEditSingleDeleteAndGroupDelete() throws Exception {
+        var a = login(UUID.randomUUID());
+        var b = login(UUID.randomUUID());
+        createCategory(a, "Roupas");
+        createCategory(a, "Casa");
+
+        UUID groupId = UUID.randomUUID();
+        String body = json.writeValueAsString(new Expenses.InstallmentInput(
+                groupId, "Cadeira fictícia (crédito)", 30000L, LocalDate.of(2026, 5, 10), "Roupas", 3));
+        var created = a.request("POST", "/api/expenses/installments", "application/json", body, null);
+        assertThat(created.statusCode()).isEqualTo(201);
+        var items = json.readTree(created.body());
+        UUID firstId = UUID.fromString(items.get(0).get("id").asString());
+        UUID secondId = UUID.fromString(items.get(1).get("id").asString());
+        UUID thirdId = UUID.fromString(items.get(2).get("id").asString());
+
+        assertThat(b.request("DELETE", "/api/expenses/installments/" + groupId, "application/json", "", null)
+                .statusCode()).isEqualTo(404);
+        assertThat(json.readTree(a.read("/api/expenses")).size()).isEqualTo(3);
+
+        String editBody = json.writeValueAsString(new Expenses.Expense(
+                secondId, "Cadeira parcela 2 ajustada", 10500L, LocalDate.of(2026, 6, 12), "Casa"));
+        var editedRes = a.request("PUT", "/api/expenses/" + secondId, "application/json", editBody, null);
+        assertThat(editedRes.statusCode()).isEqualTo(200);
+        var edited = json.readTree(editedRes.body());
+        assertThat(edited.get("description").asString()).isEqualTo("Cadeira parcela 2 ajustada");
+        assertThat(edited.get("amount").asLong()).isEqualTo(10500L);
+        assertThat(edited.get("date").asString()).isEqualTo("2026-06-12");
+        assertThat(edited.get("category").asString()).isEqualTo("Casa");
+        assertThat(edited.get("installmentGroup").asString()).isEqualTo(groupId.toString());
+        assertThat(edited.get("installmentNumber").asInt()).isEqualTo(2);
+        assertThat(edited.get("installmentTotal").asInt()).isEqualTo(3);
+
+        var afterEdit = json.readTree(a.read("/api/expenses"));
+        assertThat(afterEdit.size()).isEqualTo(3);
+        for (var item : afterEdit) {
+            String id = item.get("id").asString();
+            if (id.equals(firstId.toString()) || id.equals(thirdId.toString())) {
+                assertThat(item.get("description").asString()).isEqualTo("Cadeira fictícia (crédito)");
+                assertThat(item.get("amount").asLong()).isEqualTo(10000L);
+                assertThat(item.get("category").asString()).isEqualTo("Roupas");
+            }
+        }
+
+        assertThat(a.request("DELETE", "/api/expenses/" + firstId, "application/json", "", null).statusCode())
+                .isEqualTo(204);
+        assertThat(idsFrom(a.read("/api/expenses")))
+                .containsExactlyInAnyOrder(secondId.toString(), thirdId.toString());
+
+        assertThat(a.request("DELETE", "/api/expenses/installments/" + groupId, "application/json", "", null)
+                .statusCode()).isEqualTo(204);
+        assertThat(a.read("/api/expenses")).isEqualTo("[]");
+        assertThat(a.request("DELETE", "/api/expenses/installments/" + groupId, "application/json", "", null)
+                .statusCode()).isEqualTo(404);
+    }
+
     private List<String> idsFrom(String body) {
         var array = json.readTree(body);
         var ids = new ArrayList<String>();
