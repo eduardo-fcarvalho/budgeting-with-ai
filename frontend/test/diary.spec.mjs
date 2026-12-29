@@ -329,7 +329,7 @@ async function login(page, email) {
   // Playwright inclui o argumento de fill nos logs quando a ação falha.
   await page.getByLabel("E-mail").evaluate((field, value) => { field.value = value; }, email);
   await page.getByLabel("Senha").evaluate((field, value) => { field.value = value; }, loginPassword);
-  await page.getByRole("button", { name: "Acessar meu diário" }).click();
+  await page.getByRole("button", { name: "Entrar no Ecoa" }).click();
 }
 
 async function cachedHistoryCounts(page) {
@@ -386,14 +386,17 @@ async function spyMicrophone(page, context) {
 
 test("limite de login informa o excesso e permite tentar entrar novamente", async ({ page }) => {
   await page.goto(url);
+  await expect(page).toHaveTitle("Ecoa");
+  await expect(page.locator(".brand").getByText("Ecoa", { exact: true })).toBeVisible();
   const endpoint = url + "/api/login";
   await page.route(endpoint, (route) => route.fulfill({ status: 429, headers: authRateLimitHeaders }));
   await login(page, "limite-login@example.test");
   const notice = page.getByText("Muitas solicitações. Aguarde e tente novamente.");
   await expect(notice).toBeVisible();
   await page.unroute(endpoint);
-  await page.getByRole("button", { name: "Acessar meu diário" }).click();
-  await expect(page.getByRole("heading", { name: "Meus gastos" })).toBeVisible();
+  await page.getByRole("button", { name: "Entrar no Ecoa" }).click();
+  await expect(page.getByRole("heading", { name: "Início" })).toBeVisible();
+  await expect(page.locator(".brand:visible")).toHaveText("Ecoa");
   await expect(notice).toHaveCount(0);
 });
 
@@ -946,8 +949,11 @@ test("atalho do manifesto abre a voz e preserva a alternativa de um toque", asyn
   await page.goto(url);
   const response = await page.request.get(url + "/manifest.webmanifest");
   const manifest = await response.json();
+  expect(manifest.name).toBe("Ecoa");
+  expect(manifest.short_name).toBe("Ecoa");
   const shortcut = manifest.shortcuts.find(({ name }) => name === "Gravar gasto");
   expect(shortcut).toBeDefined();
+  expect(shortcut.description).toBe("Abrir o Ecoa no modo de gravação de um gasto");
 
   await page.goto(new URL(shortcut.url, url).href);
   await login(page, "atalho@example.test");
@@ -1091,7 +1097,7 @@ test("tema segue o sistema e lembra a escolha no diário e no login", async ({
   await expect(toggle).toHaveAttribute("aria-pressed", "false");
   await toggle.click();
   await login(page, "tema@example.test");
-  await expect(page.getByRole("heading", { name: "Meus gastos" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Início" })).toBeVisible();
   await page.getByRole("button", { name: "Ajustes" }).click();
   await expect(toggle).toHaveAttribute("aria-pressed", "true");
   await expect(root).toHaveCSS("color-scheme", "dark");
@@ -1932,7 +1938,7 @@ test("convite válido envia resgate com CSRF e autentica automaticamente", async
     csrf: "fixture",
     body: { token: "tok123", email, password },
   });
-  await expect(page.getByRole("heading", { name: "Meus gastos" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Início" })).toBeVisible();
   expect(account).toBe(email);
 });
 
@@ -1963,7 +1969,7 @@ test("usuário autenticado que abre link de convite permanece no diário sem res
   });
 
   await page.goto(url + "/#convite=tok123");
-  await expect(page.getByRole("heading", { name: "Meus gastos" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Início" })).toBeVisible();
   await expect(saved).toBeVisible();
   await expect(page.getByRole("heading", { name: "Criar conta" })).toHaveCount(0);
   expect(await page.evaluate(() => location.hash)).toBe("");

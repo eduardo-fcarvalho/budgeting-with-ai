@@ -8,7 +8,7 @@ async function login(page, account) {
   // Playwright inclui o argumento de fill nos logs quando a ação falha.
   await page.getByLabel("E-mail").evaluate((field, value) => { field.value = value; }, `${account}@example.test`);
   await page.getByLabel("Senha").evaluate((field, value) => { field.value = value; }, loginPassword);
-  await page.getByRole("button", { name: "Acessar meu diário" }).click();
+  await page.getByRole("button", { name: "Entrar no Ecoa" }).click();
 }
 
 async function createCategory(page, category) {
@@ -42,6 +42,7 @@ test("imagem do piloto persiste gastos e separa as contas no mesmo navegador", a
   });
   await page.clock.setFixedTime(new Date(2026, 2, 15, 12));
   await page.goto(url);
+  await expect(page.locator(".brand").getByText("Ecoa", { exact: true })).toBeVisible();
   await login(page, "a");
   const description = "Passagem fictícia da primeira conta";
   const category = "Transporte de teste";
