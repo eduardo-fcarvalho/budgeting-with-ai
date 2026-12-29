@@ -357,6 +357,14 @@ class VoiceContractTest {
 
     @Test void cleanDescriptionTrimsBlanksAndLimitsTo240Chars() {
         assertThat(Voice.cleanDescription("  Almoço na padaria  ")).isEqualTo("Almoço na padaria");
+        assertThat(Voice.cleanDescription("Uber (Pix)")).isEqualTo("Uber");
+        assertThat(Voice.cleanDescription("Tênis (crédito)")).isEqualTo("Tênis");
+        assertThat(Voice.cleanDescription("Mercado (cartao de credito)")).isEqualTo("Mercado");
+        assertThat(Voice.cleanDescription("Farmácia (débito)")).isEqualTo("Farmácia");
+        assertThat(Voice.cleanDescription("Padaria (dinheiro)")).isEqualTo("Padaria");
+        assertThat(Voice.cleanDescription("Feira (espécie)")).isEqualTo("Feira");
+        assertThat(Voice.cleanDescription("Livro (Capa dura)")).isEqualTo("Livro (Capa dura)");
+        assertThat(Voice.cleanDescription("(Pix)")).isNull();
         assertThat(Voice.cleanDescription(null)).isNull();
         assertThat(Voice.cleanDescription("")).isNull();
         assertThat(Voice.cleanDescription("   \t\n  ")).isNull();

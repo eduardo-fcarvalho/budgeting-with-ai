@@ -11,6 +11,7 @@ import java.text.Normalizer;
 import java.time.*;
 import java.time.format.TextStyle;
 import java.util.*;
+import java.util.regex.Pattern;
 import org.springframework.ai.audio.transcription.AudioTranscriptionPrompt;
 import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.ai.chat.messages.SystemMessage;
@@ -287,9 +288,18 @@ class Voice {
         return proposed;
     }
 
+    private static final Pattern TRAILING_PARENS = Pattern.compile("\\s*\\(([^()]+)\\)\\s*$");
+
     static String cleanDescription(String proposed) {
         if (proposed == null) return null;
         String clean = proposed.strip();
+        while (!clean.isEmpty()) {
+            var matcher = TRAILING_PARENS.matcher(clean);
+            if (!matcher.find() || cleanPaymentMethod(matcher.group(1)) == null) {
+                break;
+            }
+            clean = clean.substring(0, matcher.start()).stripTrailing();
+        }
         if (clean.isEmpty()) return null;
         return clean.length() > 240 ? clean.substring(0, 240).stripTrailing() : clean;
     }
