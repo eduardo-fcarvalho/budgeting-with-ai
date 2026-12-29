@@ -62,7 +62,7 @@ function Login({ diary }: { diary: Diary }) {
             />
           </label>
           <button type="submit" className="primary" disabled={diary.busy}>
-            Acessar meu diário
+            Entrar no Ecoa
           </button>
         </form>
         {(error || diary.notice) && (
@@ -89,7 +89,7 @@ const screenHash = {
 } as const;
 
 const screenTitle = {
-  home: "Meus gastos",
+  home: "Início",
   history: "Histórico",
   analytics: "Análises",
   settings: "Ajustes",

@@ -7,6 +7,9 @@ na avaliação local. O uso da PWA nos dois celulares ainda precisa ser validado
 
 ## Entregue
 
+- Identidade visual **Ecoa** na PWA (`manifest.webmanifest`, `index.html`, cabeçalho `Brand`, tela inicial e login)
+  com novos ícones `icon-192.png` e `icon-512.png` (recibo minimalista com onda de voz em `#173E36` e `#DCF39B`).
+  [Issue #52](https://github.com/eduardo-fcarvalho/budgeting-with-ai/issues/52)
 - Instruções para agentes, fluxo de revisão, guardrails, glossário, briefing e decisão sobre o isolamento
   dos históricos. A [PoC](../../poc/README.md) preserva o backend anterior, o Compose com MySQL e os materiais dos testes.
 - PWA React com login por sessão e dados separados por titular. O diário permite criar, editar e excluir

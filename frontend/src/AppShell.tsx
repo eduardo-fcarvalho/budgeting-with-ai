@@ -15,7 +15,7 @@ export function Brand() {
   return (
     <div className="brand">
       <img src="/icon-192.png" alt="" width="36" height="36" />
-      <span>Diário de gastos</span>
+      <span>Ecoa</span>
     </div>
   );
 }
