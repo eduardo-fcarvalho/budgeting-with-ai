@@ -9,7 +9,8 @@ chave estiver em branco, o registro manual de gastos e o histórico offline
 continuam ativos e a rota de voz responde `503`.
 
 A variável `VOICE_PATH` escolhe entre dois caminhos para propor um rascunho de
-gasto com descrição, valor em centavos, data e categoria pessoal. O padrão
+gasto com descrição, valor em centavos, data, categoria pessoal e número opcional
+de parcelas (`installments`, ver [ADR 0008](0008-parcelamento-mensal.md)). O padrão
 inicial é `direct`, com `gemini-3.5-flash-lite` recebendo o áudio `audio/wav`
 inline, saída estruturada por JSON Schema (`application/json`), temperatura baixa
 (`temperature=0.1`) e raciocínio mínimo (`thinkingLevel=MINIMAL`), reservando
@@ -26,4 +27,5 @@ em falha ou ausência de uso reportado, a reserva integral é mantida.
 offline com servidor HTTP local. [Roteiro do piloto](../versoes/piloto.md#antes-da-publicação) ·
 [Issue #29](https://github.com/eduardo-fcarvalho/budgeting-with-ai/issues/29) ·
 [Issue #42](https://github.com/eduardo-fcarvalho/budgeting-with-ai/issues/42) ·
-[Issue #46](https://github.com/eduardo-fcarvalho/budgeting-with-ai/issues/46)
+[Issue #46](https://github.com/eduardo-fcarvalho/budgeting-with-ai/issues/46) ·
+[Issue #48](https://github.com/eduardo-fcarvalho/budgeting-with-ai/issues/48)
