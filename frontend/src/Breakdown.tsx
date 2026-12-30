@@ -11,15 +11,6 @@ const compactNumber = new Intl.NumberFormat("pt-BR", {
   maximumFractionDigits: 1,
 });
 
-export function categoryColor(category: string) {
-  let hash = 2166136261;
-  for (const letter of category) {
-    hash = Math.imul(hash ^ letter.codePointAt(0)!, 16777619);
-  }
-  const color = hash >>> 0;
-  return `hsl(${color % 360} 63% ${48 + ((color >>> 16) % 3) * 6}%)`;
-}
-
 export function CategoryDot({
   category,
   tone,

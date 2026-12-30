@@ -62,7 +62,8 @@ test("imagem do piloto persiste gastos e separa as contas no mesmo navegador", a
   await expect(saved).toBeVisible();
   await expect(page.getByRole("button", { name: "Novo gasto" })).toBeDisabled();
   await page.getByRole("button", { name: "Ajustes" }).click();
-  await page.getByRole("button", { name: "Sair" }).click();
+  await page.getByRole("button", { name: "Sair", exact: true }).click();
+  await page.getByRole("button", { name: "Sim, sair" }).click();
   await expect(page.getByRole("heading", { name: "Entrar" })).toBeVisible();
 
   const logout = page.waitForResponse((response) =>

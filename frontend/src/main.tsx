@@ -145,7 +145,9 @@ function Book({ diary }: { diary: Diary }) {
   const [editor, setEditor] = useState<OpenEditor | null>(null);
   const [notice, setNotice] = useState<{ text: string; date?: string } | null>(null);
   const [historyRevision, setHistoryRevision] = useState(0);
+  const [confirmSignOut, setConfirmSignOut] = useState(false);
   const restoreTo = useRef<HTMLElement | null>(null);
+  const restoreSignOutFocus = useRef(false);
   const moveFocus = useRef(false);
   const recentHeading = useRef<HTMLHeadingElement>(null);
   const installPrompt = useInstallPrompt();
@@ -171,6 +173,10 @@ function Book({ diary }: { diary: Diary }) {
     addEventListener("hashchange", onHashChange);
     return () => removeEventListener("hashchange", onHashChange);
   }, [screen]);
+
+  useEffect(() => {
+    if (screen !== "settings" && confirmSignOut) setConfirmSignOut(false);
+  }, [screen, confirmSignOut]);
 
   useLayoutEffect(() => {
     if (moveFocus.current) {
@@ -293,6 +299,7 @@ function Book({ diary }: { diary: Diary }) {
         onDelete={diary.deleteExpense}
         onDeleteGroup={diary.deleteInstallmentGroup}
         installmentCounts={installmentCounts}
+        categoryIcons={data?.categoryIcons}
         periodLabel={periodName(period, date)}
         recent={recent}
         headingRef={recent ? recentHeading : undefined}
@@ -400,17 +407,55 @@ function Book({ diary }: { diary: Diary }) {
                   </button>
                 </section>
               )}
-              <section aria-labelledby="session-title">
+              <section className="settings-session" aria-labelledby="session-title">
                 <div>
                   <h2 id="session-title">Sessão</h2>
-                  <p>Sair também remove a cópia offline deste aparelho.</p>
+                  <p>
+                    {confirmSignOut
+                      ? "Sair da conta e remover a cópia offline?"
+                      : "Sair também remove a cópia offline deste aparelho."}
+                  </p>
                 </div>
-                <button className="text sign-out" type="button" onClick={() => {
-                  history.replaceState(null, "", location.pathname + location.search);
-                  void diary.logout();
-                }}>
-                  <Icon name="logout" /> Sair
-                </button>
+                {confirmSignOut ? (
+                  <div className="sign-out-confirm">
+                    <button
+                      className="danger"
+                      type="button"
+                      onClick={() => {
+                        setConfirmSignOut(false);
+                        history.replaceState(null, "", location.pathname + location.search);
+                        void diary.logout();
+                      }}
+                    >
+                      Sim, sair
+                    </button>
+                    <button
+                      className="secondary"
+                      type="button"
+                      autoFocus
+                      onClick={() => {
+                        restoreSignOutFocus.current = true;
+                        setConfirmSignOut(false);
+                      }}
+                    >
+                      Cancelar
+                    </button>
+                  </div>
+                ) : (
+                  <button
+                    ref={(button) => {
+                      if (button && restoreSignOutFocus.current) {
+                        restoreSignOutFocus.current = false;
+                        button.focus();
+                      }
+                    }}
+                    className="danger sign-out"
+                    type="button"
+                    onClick={() => setConfirmSignOut(true)}
+                  >
+                    <Icon name="logout" /> Sair
+                  </button>
+                )}
               </section>
             </div>
           )}

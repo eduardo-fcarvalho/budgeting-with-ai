@@ -38,7 +38,14 @@ class Expenses {
                             @NotNull LocalDate date, @NotBlank @Size(max=80) String category,
                             @NotNull PaymentMethod paymentMethod,
                             @NotNull @Min(MIN_INSTALLMENTS) @Max(MAX_INSTALLMENTS) Integer installments) {}
-    record CategoryInput(@NotBlank @Size(max = 80) String name) {}
+    record CategoryInput(@NotBlank @Size(max = 80) String name, @Size(max = 32) String icon) {
+        CategoryInput(String name) {
+            this(name, null);
+        }
+    }
+    record CategoryIconInput(@NotBlank @Size(max = 32) String icon) {}
+    record CategoryView(String name, String icon) {}
+    private record CategoryRow(String name, String icon) {}
     private static final String SELECT = """
             select e.id, e.description, e.amount, e.date, c.name as category, e.payment_method,
                    e.installment_group, e.installment_number, e.installment_total
@@ -46,7 +53,11 @@ class Expenses {
             where e.owner=:owner
             """;
     private final JdbcClient db;
-    Expenses(JdbcClient db) { this.db = db; }
+    private final Voice voice;
+    Expenses(JdbcClient db, Voice voice) {
+        this.db = db;
+        this.voice = voice;
+    }
 
     @GetMapping("/expenses")
     List<Expense> history(Principal user,
@@ -103,22 +114,58 @@ class Expenses {
     }
 
     @GetMapping("/categories")
-    List<String> categories(Principal user) {
-        return db.sql("select name from category where owner=? order by normalized")
-                .param(owner(user)).query(String.class).list();
+    List<CategoryView> categories(Principal user) {
+        return db.sql("select name, icon from category where owner=? order by normalized")
+                .param(owner(user)).query(CategoryRow.class).list().stream()
+                .map(row -> new CategoryView(row.name(), CategoryIcons.resolve(row.name(), row.icon())))
+                .toList();
     }
 
     @PostMapping("/categories")
     @ResponseStatus(HttpStatus.CREATED)
-    CategoryInput createCategory(Principal user, @RequestBody @Valid CategoryInput input, HttpServletResponse response) {
+    CategoryView createCategory(Principal user, @RequestBody @Valid CategoryInput input, HttpServletResponse response) {
         String cleanName = input.name().strip();
-        int inserted = db.sql("insert into category(owner, name) values(?, ?) on conflict (owner, normalized) do nothing")
-                .params(owner(user), cleanName).update();
+        String explicitIcon = null;
+        if (input.icon() != null && !input.icon().isBlank()) {
+            explicitIcon = CategoryIcons.normalize(input.icon());
+            if (explicitIcon == null) {
+                throw invalidCategoryIcon(response);
+            }
+        }
+        String initialIcon = explicitIcon != null ? explicitIcon : CategoryIcons.fallback(cleanName);
+        var owner = owner(user);
+        int inserted = db.sql("insert into category(owner, name, icon) values(?, ?, ?) on conflict (owner, normalized) do nothing")
+                .params(owner, cleanName, initialIcon).update();
         if (inserted == 0) {
             response.setHeader("X-Budgeting-Error", "category-already-exists");
             throw new ResponseStatusException(HttpStatus.CONFLICT);
         }
-        return new CategoryInput(cleanName);
+        String finalIcon = initialIcon;
+        if (explicitIcon == null) {
+            String suggested = voice.suggestCategoryIcon(cleanName);
+            if (suggested != null && !suggested.equals(initialIcon)) {
+                db.sql("update category set icon=? where owner=? and normalized=lower(trim(?))")
+                        .params(suggested, owner, cleanName).update();
+                finalIcon = suggested;
+            }
+        }
+        return new CategoryView(cleanName, finalIcon);
+    }
+
+    @PutMapping("/categories/{name}")
+    CategoryView updateCategoryIcon(Principal user, @PathVariable String name,
+                                    @RequestBody @Valid CategoryIconInput input, HttpServletResponse response) {
+        String icon = CategoryIcons.normalize(input.icon());
+        if (icon == null) {
+            throw invalidCategoryIcon(response);
+        }
+        var updated = db.sql("""
+                update category set icon=?
+                where owner=? and normalized=lower(trim(?))
+                returning name, icon
+                """).params(icon, owner(user), name).query(CategoryRow.class).optional()
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND));
+        return new CategoryView(updated.name(), updated.icon());
     }
 
     @DeleteMapping("/categories/{name}")
@@ -374,6 +421,10 @@ class Expenses {
     }
     private static ResponseStatusException categoryNotFound(HttpServletResponse response) {
         response.setHeader("X-Budgeting-Error", "category-not-found");
+        return new ResponseStatusException(HttpStatus.BAD_REQUEST);
+    }
+    private static ResponseStatusException invalidCategoryIcon(HttpServletResponse response) {
+        response.setHeader("X-Budgeting-Error", "invalid-category-icon");
         return new ResponseStatusException(HttpStatus.BAD_REQUEST);
     }
     private static ResponseStatusException installmentsRequireCredit(HttpServletResponse response) {

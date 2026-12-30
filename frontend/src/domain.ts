@@ -49,6 +49,7 @@ export type Draft = {
 export type Snapshot = {
   expenses: Expense[];
   categories: string[];
+  categoryIcons?: Record<string, string>;
   syncedAt: string;
 };
 export const money = (amount: number) =>

@@ -16,6 +16,13 @@ import {
 } from "../src/domain.ts";
 import { encodeWav } from "../src/wav.ts";
 import { HttpError } from "../src/api.ts";
+import {
+  CATEGORY_ICON_IDS,
+  categoryIconLabel,
+  fallbackCategoryIcon,
+  normalizeCategoryIcon,
+  resolveCategoryIcon,
+} from "../src/categoryIcons.ts";
 
 test("aviso de excesso de solicitações preserva a mensagem do limite de voz", () => {
   const auth = new HttpError(429, "auth-rate-limited");
@@ -30,6 +37,10 @@ test("códigos de categoria pessoal e pagamento mapeiam mensagens específicas",
   assert.equal(new HttpError(409, "category-already-exists").message, "Essa categoria pessoal já existe.");
   assert.equal(new HttpError(409, "category-in-use").message, "Não é possível excluir uma categoria pessoal que possui gastos.");
   assert.equal(new HttpError(400, "category-not-found").message, "Selecione uma categoria pessoal cadastrada.");
+  assert.equal(
+    new HttpError(400, "invalid-category-icon").message,
+    "Selecione um ícone válido para a categoria.",
+  );
   assert.equal(
     new HttpError(400, "installments-require-credit").message,
     "O parcelamento está disponível apenas para pagamentos no crédito.",
@@ -313,4 +324,39 @@ test("evolutionSeries gera linha única do total sem zeros artificiais e suporta
       [1, 4000],
     ],
   );
+});
+
+test("catálogo de ícones de categoria tem 30 IDs, rótulos pt-BR e fallback determinístico", () => {
+  assert.equal(CATEGORY_ICON_IDS.length, 30);
+  assert.equal(new Set(CATEGORY_ICON_IDS).size, 30);
+  assert.deepEqual(CATEGORY_ICON_IDS, [
+    "utensils", "coffee", "cart", "car", "bus", "fuel", "home", "bolt",
+    "wifi", "heart", "pill", "dumbbell", "bag", "shirt", "film", "music",
+    "gamepad", "book", "graduation", "plane", "paw", "gift", "baby",
+    "wrench", "phone", "laptop", "briefcase", "bank", "receipt", "tag",
+  ]);
+  for (const id of CATEGORY_ICON_IDS) {
+    assert.ok(categoryIconLabel(id).length > 0);
+    assert.equal(normalizeCategoryIcon(`  ${id.toUpperCase()}  `), id);
+  }
+  assert.equal(normalizeCategoryIcon("nao-existe"), null);
+  assert.equal(categoryIconLabel("nao-existe"), "Etiqueta geral");
+
+  assert.equal(fallbackCategoryIcon("Café da manhã"), "coffee");
+  assert.equal(fallbackCategoryIcon("  SUPERMERCADO  "), "cart");
+  assert.equal(fallbackCategoryIcon("Alimentação"), "utensils");
+  assert.equal(fallbackCategoryIcon("Combustível"), "fuel");
+  assert.equal(fallbackCategoryIcon("Ônibus"), "bus");
+  assert.equal(fallbackCategoryIcon("Transporte"), "car");
+  assert.equal(fallbackCategoryIcon("Farmácia"), "pill");
+  assert.equal(fallbackCategoryIcon("Saúde"), "heart");
+  assert.equal(fallbackCategoryIcon("Educação"), "graduation");
+  assert.equal(fallbackCategoryIcon("Decoração"), "home");
+  assert.equal(fallbackCategoryIcon("Categoria Misteriosa"), "tag");
+  assert.equal(fallbackCategoryIcon("   "), "tag");
+
+  assert.equal(resolveCategoryIcon("Café", { Café: "plane" }), "plane");
+  assert.equal(resolveCategoryIcon("Café", { Café: "invalido" }), "coffee");
+  assert.equal(resolveCategoryIcon("Café", undefined), "coffee");
+  assert.equal(resolveCategoryIcon("Sem correspondência", {}), "tag");
 });

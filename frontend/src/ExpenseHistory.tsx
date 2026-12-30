@@ -1,7 +1,8 @@
 import { useId, useRef, useState, type RefObject } from "react";
 import { message } from "./api";
-import { CategoryDot, categoryColor } from "./Breakdown";
-import { money, paymentMethodLabel, type Expense } from "./domain";
+import { CategoryDot } from "./Breakdown";
+import { CategoryIcon, resolveCategoryIcon } from "./categoryIcons";
+import { categoryTone, money, paymentMethodLabel, type Expense } from "./domain";
 import { Icon } from "./Icon";
 
 const dateFormat = new Intl.DateTimeFormat("pt-BR", {
@@ -25,6 +26,7 @@ export function ExpenseHistory({
   onDelete,
   onDeleteGroup,
   installmentCounts,
+  categoryIcons,
   periodLabel,
   recent = false,
   onHistory,
@@ -40,6 +42,7 @@ export function ExpenseHistory({
   onDelete: (id: string) => Promise<void>;
   onDeleteGroup?: (groupId: string) => Promise<void>;
   installmentCounts?: Map<string, number>;
+  categoryIcons?: Record<string, string>;
   periodLabel?: string;
   recent?: boolean;
   onHistory?: () => void;
@@ -160,9 +163,11 @@ export function ExpenseHistory({
                   <li key={row.id} className="expense-item">
                     <span
                       className="expense-icon"
+                      data-tone={String(categoryTone(row.category))}
                       aria-hidden="true"
-                      style={{ backgroundColor: `color-mix(in srgb, ${categoryColor(row.category)} 24%, var(--surface))` }}
-                    ><Icon name="receipt" /></span>
+                    >
+                      <CategoryIcon icon={resolveCategoryIcon(row.category, categoryIcons)} size={18} />
+                    </span>
                     <div className="expense-main">
                       <h4 id={`${title}-${row.id}`}>{row.description}</h4>
                       <div className="expense-meta">

@@ -5,7 +5,62 @@ import { extname } from "node:path";
 
 const profiles = new Map();
 const accountCategories = new Map();
+const accountCategoryIcons = new Map();
 const readFailures = new Map();
+
+const MOCK_CATEGORY_ICONS = new Set([
+  "utensils", "coffee", "cart", "car", "bus", "fuel", "home", "bolt",
+  "wifi", "heart", "pill", "dumbbell", "bag", "shirt", "film", "music",
+  "gamepad", "book", "graduation", "plane", "paw", "gift", "baby",
+  "wrench", "phone", "laptop", "briefcase", "bank", "receipt", "tag",
+]);
+
+function mockFallbackIcon(name) {
+  const normalized = String(name ?? "")
+    .trim()
+    .normalize("NFD")
+    .replace(/\p{M}+/gu, "")
+    .toLowerCase();
+  const rules = [
+    ["coffee", ["cafe", "padaria", "cafeteria"]],
+    ["cart", ["mercado", "supermercado", "feira"]],
+    ["utensils", ["restaurante", "alimentacao", "comida", "almoco"]],
+    ["fuel", ["combustivel", "gasolina"]],
+    ["bus", ["onibus", "metro"]],
+    ["car", ["transporte", "uber", "carro"]],
+    ["pill", ["farmacia", "remedio"]],
+    ["dumbbell", ["academia", "esporte"]],
+    ["heart", ["saude", "medico"]],
+    ["wifi", ["internet", "wifi"]],
+    ["bolt", ["energia", "luz"]],
+    ["home", ["casa", "moradia", "decoracao"]],
+    ["shirt", ["roupa", "calcado"]],
+    ["paw", ["pet", "cachorro", "gato"]],
+    ["baby", ["filho", "bebe"]],
+    ["graduation", ["educacao", "curso"]],
+    ["book", ["livro", "leitura"]],
+    ["plane", ["viagem", "hotel"]],
+    ["gamepad", ["jogo", "game"]],
+    ["music", ["musica", "spotify"]],
+    ["film", ["lazer", "cinema"]],
+    ["gift", ["presente", "festa"]],
+    ["wrench", ["manutencao", "oficina"]],
+    ["phone", ["celular", "telefone"]],
+    ["laptop", ["tecnologia", "software"]],
+    ["briefcase", ["trabalho", "escritorio"]],
+    ["bank", ["financa", "banco"]],
+    ["bag", ["compra", "loja"]],
+    ["receipt", ["conta", "boleto"]],
+  ];
+  for (const [icon, keywords] of rules) {
+    if (keywords.some((keyword) => normalized.includes(keyword))) return icon;
+  }
+  return "tag";
+}
+
+function resolveMockIcon(owner, name) {
+  return accountCategoryIcons.get(owner)?.get(name) ?? mockFallbackIcon(name);
+}
 const validInvites = new Set();
 const loginPassword = "somente-teste";
 const authRateLimitHeaders = {
@@ -114,19 +169,50 @@ test.beforeAll(async () => {
       }
       if (path === "/api/expenses" && req.method === "GET")
         return send([...rows.values()]);
-      if (path === "/api/categories" && req.method === "GET")
-        return send([...categories].sort((a, b) => a.localeCompare(b, "pt-BR")));
+      if (path === "/api/categories" && req.method === "GET") {
+        return send(
+          [...categories]
+            .sort((a, b) => a.localeCompare(b, "pt-BR"))
+            .map((name) => ({ name, icon: resolveMockIcon(account, name) })),
+        );
+      }
       if (path === "/api/categories" && req.method === "POST") {
         const parsed = body ? JSON.parse(body) : {};
         const name = typeof parsed?.name === "string" ? parsed.name.trim() : "";
         if (!name || name.length > 80) return send({}, 400);
+        let icon;
+        if (parsed?.icon !== undefined && parsed?.icon !== null && parsed?.icon !== "") {
+          const candidate = typeof parsed.icon === "string" ? parsed.icon.trim().toLowerCase() : "";
+          if (!MOCK_CATEGORY_ICONS.has(candidate)) {
+            res.setHeader("X-Budgeting-Error", "invalid-category-icon");
+            return send({}, 400);
+          }
+          icon = candidate;
+        } else {
+          icon = mockFallbackIcon(name);
+        }
         const normalized = name.toLocaleLowerCase("pt-BR");
         if ([...categories].some((existing) => existing.toLocaleLowerCase("pt-BR") === normalized)) {
           res.setHeader("X-Budgeting-Error", "category-already-exists");
           return send({}, 409);
         }
         categories.add(name);
-        return send({ name }, 201);
+        if (!accountCategoryIcons.has(account)) accountCategoryIcons.set(account, new Map());
+        accountCategoryIcons.get(account).set(name, icon);
+        return send({ name, icon }, 201);
+      }
+      if (path.startsWith("/api/categories/") && req.method === "PUT") {
+        const name = decodeURIComponent(path.slice("/api/categories/".length));
+        if (!categories.has(name)) return send({}, 404);
+        const parsed = body ? JSON.parse(body) : {};
+        const candidate = typeof parsed?.icon === "string" ? parsed.icon.trim().toLowerCase() : "";
+        if (!MOCK_CATEGORY_ICONS.has(candidate)) {
+          res.setHeader("X-Budgeting-Error", "invalid-category-icon");
+          return send({}, 400);
+        }
+        if (!accountCategoryIcons.has(account)) accountCategoryIcons.set(account, new Map());
+        accountCategoryIcons.get(account).set(name, candidate);
+        return send({ name, icon: candidate }, 200);
       }
       if (path.startsWith("/api/categories/") && req.method === "DELETE") {
         const name = decodeURIComponent(path.slice("/api/categories/".length));
@@ -136,6 +222,7 @@ test.beforeAll(async () => {
           return send({}, 409);
         }
         categories.delete(name);
+        accountCategoryIcons.get(account)?.delete(name);
         res.writeHead(204, { "Cache-Control": "no-store" });
         return res.end();
       }
@@ -319,6 +406,7 @@ test.afterEach(() => {
   voiceEnabled = true;
   readFailures.clear();
   validInvites.clear();
+  accountCategoryIcons.clear();
   lastInviteRedeem = null;
 });
 test.afterAll(async () => {
@@ -467,7 +555,8 @@ for (const status of [503, 429]) {
     const logout = page.waitForResponse((response) =>
       response.url() === url + "/api/logout" && response.request().method() === "POST",
     );
-    await page.getByRole("button", { name: "Sair" }).click();
+    await page.getByRole("button", { name: "Sair", exact: true }).click();
+    await page.getByRole("button", { name: "Sim, sair" }).click();
     expect((await logout).ok()).toBe(true);
     await expect(page.getByRole("heading", { name: "Entrar" })).toBeVisible();
     const history = await page.request.get(url + "/api/expenses", { headers: { "X-Account-ID": email } });
@@ -485,7 +574,8 @@ test("token rejeitado mantém a saída pendente durante o limite de sessão", as
   await page.getByRole("button", { name: "Ajustes" }).click();
   readFailures.set("/api/session", 429);
   const rejected = page.waitForResponse((response) => response.url() === logoutUrl);
-  await page.getByRole("button", { name: "Sair" }).click();
+  await page.getByRole("button", { name: "Sair", exact: true }).click();
+  await page.getByRole("button", { name: "Sim, sair" }).click();
   expect((await rejected).status()).toBe(403);
   await expect(page.getByRole("heading", { name: "Entrar" })).toBeVisible();
   await expect(page.getByText("Muitas solicitações. Aguarde e tente novamente.")).toBeVisible();
@@ -801,7 +891,8 @@ test("consulta offline e logout eliminam o histórico em todas as abas", async (
   });
   expect(cachedPaths.some((path) => path.startsWith("/api/"))).toBe(false);
   await page.getByRole("button", { name: "Ajustes" }).click();
-  await page.getByRole("button", { name: "Sair" }).click();
+  await page.getByRole("button", { name: "Sair", exact: true }).click();
+  await page.getByRole("button", { name: "Sim, sair" }).click();
   await expect(page.getByLabel("E-mail")).toBeVisible();
   await expect(second.getByLabel("E-mail")).toBeVisible();
   await context.setOffline(false);
@@ -839,7 +930,8 @@ test("sair revoga a sessão mesmo quando a cópia offline não pode ser apagada"
   await expect.poll(() => cachedHistoryCounts(page)).toEqual({ snapshots: 1, expenses: 1 });
 
   await page.getByRole("button", { name: "Ajustes" }).click();
-  await page.getByRole("button", { name: "Sair" }).click();
+  await page.getByRole("button", { name: "Sair", exact: true }).click();
+  await page.getByRole("button", { name: "Sim, sair" }).click();
   await expect(page.getByRole("status")).toHaveText("Falha simulada na limpeza.");
   const historyStatus = () => page.evaluate(async (user) => {
     const response = await fetch("/api/expenses", {
@@ -1105,6 +1197,7 @@ test("tema segue o sistema e lembra a escolha no diário e no login", async ({
   await expect(page.getByRole("heading", { name: "Ajustes" })).toBeVisible();
   await expect(toggle).toHaveAttribute("aria-pressed", "true");
   await page.getByRole("button", { name: "Sair", exact: true }).click();
+  await page.getByRole("button", { name: "Sim, sair" }).click();
   await expect(page.getByLabel("E-mail")).toBeVisible();
   await expect(toggle).toHaveAttribute("aria-pressed", "true");
   await toggle.click();
@@ -2482,4 +2575,167 @@ test("gráfico de evolução no Histórico exibe 1 linha total, responde a tecla
   await expect(chart.locator(".evolution-legend")).toContainText("Transporte");
   await expect(readout).toContainText("Transporte");
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
+});
+
+test("ícones SVG de categoria no Histórico usam data-tone e zero atributo style inline no DOM", async ({ page }) => {
+  account = null;
+  const email = "icones-historico@example.test";
+  profiles.set(
+    email,
+    new Map([
+      ["h1", { id: "h1", description: "Expresso da tarde", amount: 950, date: "2026-03-15", category: "Café", paymentMethod: "pix" }],
+      ["h2", { id: "h2", description: "Corrida até o centro", amount: 2400, date: "2026-03-15", category: "Transporte", paymentMethod: "debit" }],
+    ]),
+  );
+  accountCategories.set(email, new Set(["Café", "Transporte"]));
+  await page.clock.setFixedTime(new Date(2026, 2, 15, 12));
+  await page.goto(url);
+  await login(page, email);
+
+  await expect(page.locator("[style]")).toHaveCount(0);
+  await page.getByRole("button", { name: "Histórico", exact: true }).click();
+  const icons = page.locator(".expense-icon");
+  await expect(icons).toHaveCount(2);
+  for (let i = 0; i < 2; i++) {
+    const tone = await icons.nth(i).getAttribute("data-tone");
+    expect(tone).toMatch(/^[0-7]$/);
+    await expect(icons.nth(i).locator("svg[data-icon]")).toHaveCount(1);
+  }
+  await expect(page.locator(".expense-item", { hasText: "Expresso da tarde" }).locator(".expense-icon svg")).toHaveAttribute("data-icon", "coffee");
+  await expect(page.locator(".expense-item", { hasText: "Corrida até o centro" }).locator(".expense-icon svg")).toHaveAttribute("data-icon", "car");
+  await expect(page.locator("[style]")).toHaveCount(0);
+});
+
+test("Ajustes cria categoria com ícone automático e permite trocar o ícone manualmente refletindo no Histórico", async ({ page }) => {
+  account = null;
+  const email = "ajustes-icones@example.test";
+  profiles.set(
+    email,
+    new Map([
+      ["a1", { id: "a1", description: "Ração mensal", amount: 12000, date: "2026-03-15", category: "Cuidados do Rex", paymentMethod: "pix" }],
+    ]),
+  );
+  accountCategories.set(email, new Set(["Cuidados do Rex"]));
+  await page.clock.setFixedTime(new Date(2026, 2, 15, 12));
+  await page.goto(url);
+  await login(page, email);
+
+  await page.getByRole("button", { name: "Ajustes" }).click();
+  await page.getByLabel("Nova categoria").fill("Padaria");
+  await page.getByRole("button", { name: "Adicionar categoria" }).click();
+  await expect(page.locator(".categories-status")).toContainText('Categoria "Padaria" adicionada com ícone Café e padaria.');
+  await expect(page.getByRole("button", { name: "Alterar ícone da categoria Padaria" }).locator("svg")).toHaveAttribute("data-icon", "coffee");
+
+  const trigger = page.getByRole("button", { name: "Alterar ícone da categoria Cuidados do Rex" });
+  await expect(trigger).toHaveAttribute("aria-expanded", "false");
+  await expect(trigger.locator("svg")).toHaveAttribute("data-icon", "tag");
+  await trigger.click();
+  await expect(trigger).toHaveAttribute("aria-expanded", "true");
+
+  const picker = page.getByRole("group", { name: "Escolher ícone para Cuidados do Rex" });
+  await expect(picker.getByRole("button")).toHaveCount(30);
+  const putIcon = page.waitForResponse((response) =>
+    response.request().method() === "PUT" && response.url().includes("/api/categories/"),
+  );
+  await picker.getByRole("button", { name: "Pets" }).click();
+  expect((await putIcon).status()).toBe(200);
+  await expect(trigger).toHaveAttribute("aria-expanded", "false");
+  await expect(trigger.locator("svg")).toHaveAttribute("data-icon", "paw");
+  await expect(page.locator(".categories-status")).toContainText('Ícone de "Cuidados do Rex" alterado para Pets.');
+
+  await page.getByRole("button", { name: "Histórico", exact: true }).click();
+  await expect(page.locator(".expense-item", { hasText: "Ração mensal" }).locator(".expense-icon svg")).toHaveAttribute("data-icon", "paw");
+  await expect(page.locator("[style]")).toHaveCount(0);
+});
+
+test("confirmação de Sair cancela mantendo sessão e confirma encerramento inclusive offline", async ({ page, context }) => {
+  await synchronizedDiary(page);
+  await page.getByRole("button", { name: "Ajustes" }).click();
+
+  const signOut = page.getByRole("button", { name: "Sair", exact: true });
+  await signOut.click();
+  await expect(page.getByText("Sair da conta e remover a cópia offline?")).toBeVisible();
+  const cancel = page.getByRole("button", { name: "Cancelar" });
+  await expect(cancel).toBeFocused();
+  await cancel.click();
+  await expect(signOut).toBeVisible();
+  await expect(signOut).toBeFocused();
+  await expect(page.getByRole("heading", { name: "Ajustes" })).toBeVisible();
+
+  await context.setOffline(true);
+  await page.reload();
+  await expect(page.getByRole("heading", { name: "Ajustes" })).toBeVisible();
+  await expect(page.getByLabel("Nova categoria")).toBeDisabled();
+  await expect(signOut).toBeEnabled();
+  await signOut.click();
+  const confirm = page.getByRole("button", { name: "Sim, sair" });
+  await expect(confirm).toBeEnabled();
+  await confirm.click();
+  await expect(page.getByRole("heading", { name: "Entrar" })).toBeVisible();
+});
+
+test("entradas extremas em 390x844 mantêm zero overflow, inputs >= 16px e botões >= 44px", async ({ page }) => {
+  account = null;
+  const email = "harden-extremo@example.test";
+  const longCategory = "SuperCategoriaDeTesteParaVerificarQuebraDeTextoSemEstourarLarguraNoCelular123456";
+  expect(longCategory.length).toBe(80);
+  const longDescription = "Compra extraordinária supermercado 🛒🎉💳 com descrição contínua SemEspacosParaForcarQuebraDeLinhaTotalmenteContida";
+  profiles.set(
+    email,
+    new Map([
+      ["ext-1", { id: "ext-1", description: longDescription, amount: 987654321, date: "2026-03-15", category: longCategory, paymentMethod: "credit" }],
+    ]),
+  );
+  accountCategories.set(email, new Set([longCategory]));
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.clock.setFixedTime(new Date(2026, 2, 15, 12));
+  await page.goto(url);
+  await login(page, email);
+
+  async function assertLayoutAndTargets() {
+    const metrics = await page.evaluate(() => {
+      const overflow = document.documentElement.scrollWidth - window.innerWidth;
+      const smallButtons = [];
+      for (const button of document.querySelectorAll("button")) {
+        const rect = button.getBoundingClientRect();
+        if (rect.width === 0 || rect.height === 0) continue;
+        if (rect.height < 43.5) {
+          smallButtons.push({
+            text: (button.getAttribute("aria-label") || button.textContent || "").trim(),
+            height: rect.height,
+          });
+        }
+      }
+      const smallInputs = [];
+      for (const field of document.querySelectorAll("input, select")) {
+        const rect = field.getBoundingClientRect();
+        if (rect.width === 0 || rect.height === 0) continue;
+        const style = getComputedStyle(field);
+        if (style.opacity === "0") continue;
+        const fontSize = parseFloat(style.fontSize);
+        if (fontSize < 16) {
+          smallInputs.push({ name: field.id || field.name || field.type, fontSize });
+        }
+      }
+      return { overflow, smallButtons, smallInputs };
+    });
+    expect(metrics.overflow).toBeLessThanOrEqual(0);
+    expect(metrics.smallButtons).toEqual([]);
+    expect(metrics.smallInputs).toEqual([]);
+    await expect(page.locator("[style]")).toHaveCount(0);
+  }
+
+  await expect(page.getByRole("heading", { name: longDescription })).toBeVisible();
+  await assertLayoutAndTargets();
+
+  await page.getByRole("button", { name: "Histórico", exact: true }).click();
+  await expect(page.getByRole("searchbox", { name: "Buscar no histórico" })).toBeVisible();
+  await assertLayoutAndTargets();
+
+  await page.getByRole("button", { name: "Ajustes" }).click();
+  await expect(page.getByLabel("Nova categoria")).toBeVisible();
+  await assertLayoutAndTargets();
+
+  await page.getByRole("button", { name: `Alterar ícone da categoria ${longCategory}` }).click();
+  await assertLayoutAndTargets();
 });

@@ -28,6 +28,6 @@ class SessionController implements WebMvcConfigurer {
                 }
                 return true;
             }
-        }).addPathPatterns("/api/expenses/**", "/api/categories", "/api/drafts");
+        }).addPathPatterns("/api/expenses/**", "/api/categories/**", "/api/drafts");
     }
 }

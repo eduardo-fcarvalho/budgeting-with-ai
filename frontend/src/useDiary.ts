@@ -13,6 +13,25 @@ import {
   type Marker,
 } from "./storage";
 import { type Expense, type Snapshot } from "./domain";
+import { fallbackCategoryIcon, normalizeCategoryIcon } from "./categoryIcons";
+
+type CategoryResponse = string | { name: string; icon?: string | null };
+
+function normalizeCategories(raw: CategoryResponse[]) {
+  const categories: string[] = [];
+  const categoryIcons: Record<string, string> = {};
+  for (const entry of raw) {
+    if (typeof entry === "string") {
+      categories.push(entry);
+      categoryIcons[entry] = fallbackCategoryIcon(entry);
+    } else if (entry && typeof entry.name === "string") {
+      categories.push(entry.name);
+      categoryIcons[entry.name] =
+        normalizeCategoryIcon(entry.icon) ?? fallbackCategoryIcon(entry.name);
+    }
+  }
+  return { categories, categoryIcons };
+}
 
 const offlineNotice = "Consulta offline. Reconecte para registrar ou atualizar gastos.";
 const pendingSyncNotice = "A sincronização do histórico está pendente.";
@@ -131,7 +150,7 @@ export function useDiary() {
     const headers = { "X-Account-ID": active.user };
     const [expenses, categories] = await Promise.all([
       readDiary<Expense[]>("expenses", headers),
-      readDiary<string[]>("categories", headers),
+      readDiary<CategoryResponse[]>("categories", headers),
     ]).catch(async (error: unknown) => {
       await discardSession(active);
       throw error;
@@ -141,9 +160,11 @@ export function useDiary() {
       throw expenses.error;
     if (!categories.ok) throw categories.error;
     if (!expenses.ok) throw expenses.error;
-    const next = {
+    const normalized = normalizeCategories(categories.value);
+    const next: Snapshot = {
       expenses: expenses.value,
-      categories: categories.value,
+      categories: normalized.categories,
+      categoryIcons: normalized.categoryIcons,
       syncedAt: new Date().toISOString(),
     };
     if (same(active, pendingSync.current)) {
@@ -462,19 +483,54 @@ export function useDiary() {
       }),
     );
   }
-  function createCategory(name: string) {
+  async function createCategory(name: string, icon?: string) {
     const trimmed = name.trim();
-    return mutate<{ name: string }>(
+    const payload = icon ? { name: trimmed, icon } : { name: trimmed };
+    const created = await mutate<{ name: string; icon?: string }>(
       "categories",
       "POST",
-      JSON.stringify({ name: trimmed }),
-      (previous, created) => {
-        const createdName = created?.name ?? trimmed;
+      JSON.stringify(payload),
+      (previous, saved) => {
+        const createdName = saved?.name ?? trimmed;
+        const createdIcon =
+          normalizeCategoryIcon(saved?.icon) ??
+          normalizeCategoryIcon(icon) ??
+          fallbackCategoryIcon(createdName);
         return {
           ...previous,
           categories: previous.categories.includes(createdName)
             ? previous.categories
             : [...previous.categories, createdName].sort((a, b) => a.localeCompare(b, "pt-BR")),
+          categoryIcons: {
+            ...(previous.categoryIcons ?? {}),
+            [createdName]: createdIcon,
+          },
+        };
+      },
+    );
+    const createdName = created?.name ?? trimmed;
+    const createdIcon =
+      normalizeCategoryIcon(created?.icon) ??
+      normalizeCategoryIcon(icon) ??
+      fallbackCategoryIcon(createdName);
+    return { name: createdName, icon: createdIcon };
+  }
+  function updateCategoryIcon(name: string, icon: string) {
+    return mutate<{ name: string; icon: string }>(
+      "categories/" + encodeURIComponent(name),
+      "PUT",
+      JSON.stringify({ icon }),
+      (previous, updated) => {
+        const resolvedIcon =
+          normalizeCategoryIcon(updated?.icon) ??
+          normalizeCategoryIcon(icon) ??
+          fallbackCategoryIcon(name);
+        return {
+          ...previous,
+          categoryIcons: {
+            ...(previous.categoryIcons ?? {}),
+            [name]: resolvedIcon,
+          },
         };
       },
     );
@@ -484,15 +540,21 @@ export function useDiary() {
       "categories/" + encodeURIComponent(name),
       "DELETE",
       undefined,
-      (previous) => ({
-        ...previous,
-        categories: previous.categories.filter((category) => category !== name),
-      }),
+      (previous) => {
+        const nextIcons = { ...(previous.categoryIcons ?? {}) };
+        delete nextIcons[name];
+        return {
+          ...previous,
+          categories: previous.categories.filter((category) => category !== name),
+          categoryIcons: nextIcons,
+        };
+      },
     );
   }
   return {
     marker, data, busy, online, voice, notice, refresh, retrySync, login, redeemInvite, logout, mutate,
-    saveExpense, saveInstallments, convertExpenseToInstallments, deleteExpense, deleteInstallmentGroup, createCategory, deleteCategory,
+    saveExpense, saveInstallments, convertExpenseToInstallments, deleteExpense, deleteInstallmentGroup,
+    createCategory, updateCategoryIcon, deleteCategory,
     syncFailed: notice === pendingSyncNotice,
   };
 }

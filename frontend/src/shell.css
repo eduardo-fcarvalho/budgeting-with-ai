@@ -1,7 +1,7 @@
 .app-shell {
   --shell-gutter: clamp(1rem, 4vw, 2.5rem);
   --shell-nav-space: calc(5.5rem + env(safe-area-inset-bottom));
-  --shell-rail: 14.5rem;
+  --shell-rail: 13.75rem;
   --shell-width: 75rem;
   min-height: 100dvh;
   padding-bottom: var(--shell-nav-space);
@@ -12,9 +12,9 @@
   align-items: center;
   gap: 0.65rem;
   color: var(--ink);
-  font-size: clamp(0.875rem, 4vw, 1rem);
-  font-weight: 800;
-  letter-spacing: -0.03em;
+  font-size: clamp(0.9375rem, 4vw, 1.05rem);
+  font-weight: 700;
+  letter-spacing: -0.025em;
 }
 
 .app-shell .brand img {
@@ -28,9 +28,11 @@
   inset: max(0.75rem, env(safe-area-inset-top)) auto auto max(0.75rem, env(safe-area-inset-left));
   min-height: 44px;
   padding: 0.65rem 1rem;
-  border-radius: 0.7rem;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-pill);
   background: var(--surface);
-  color: var(--green);
+  color: var(--cobalt-text);
+  font-weight: 600;
   transform: translateY(calc(-100% - max(1rem, env(safe-area-inset-top))));
 }
 
@@ -60,12 +62,12 @@
   display: inline-flex;
   align-items: center;
   gap: 0.4rem;
-  padding: 0.375rem 0.65rem;
-  color: var(--green);
+  padding: 0.375rem 0.75rem;
+  color: var(--ink);
   background: var(--soft);
-  border-radius: 2rem;
+  border-radius: var(--radius-pill);
   font-size: 0.75rem;
-  font-weight: 700;
+  font-weight: 600;
 }
 
 .shell-status svg,
@@ -87,6 +89,7 @@
   gap: 0.25rem;
   border-top: 1px solid var(--line);
   background: var(--surface);
+  box-shadow: var(--elevation-bar);
   padding: 0.35rem max(0.5rem, env(safe-area-inset-right)) calc(0.35rem + env(safe-area-inset-bottom)) max(0.5rem, env(safe-area-inset-left));
 }
 
@@ -104,19 +107,20 @@
   justify-content: center;
   gap: 0.2rem;
   padding: 0.2rem 0;
+  border-radius: var(--radius-control);
   background: transparent;
   color: var(--muted);
   font-size: 0.75rem;
-  font-weight: 700;
+  font-weight: 600;
   line-height: 1.25;
   overflow-wrap: anywhere;
-  transition: transform var(--fast, 120ms) var(--ease, ease-out);
+  transition: transform var(--fast, 140ms) var(--ease, ease-out);
 }
 
 .shell-link { min-height: 3.75rem; }
 .shell-link[aria-current="page"] {
-  color: var(--green);
-  font-weight: 800;
+  color: var(--cobalt-text);
+  font-weight: 700;
 }
 
 .shell-link-icon,
@@ -125,11 +129,11 @@
   place-items: center;
   width: min(100%, 2.75rem);
   height: 1.75rem;
-  border-radius: 1rem;
-  transition: background-color var(--fast, 120ms) var(--ease, ease-out);
+  border-radius: var(--radius-pill);
+  transition: background-color var(--fast, 140ms) var(--ease, ease-out);
 }
 
-.shell-link[aria-current="page"] .shell-link-icon,
+.shell-link[aria-current="page"] .shell-link-icon { background: var(--cobalt-tint); }
 .shell-link:hover .shell-link-icon { background: var(--soft); }
 .shell-link:active,
 .shell-new:active:not(:disabled) { transform: scale(0.96); }
@@ -138,14 +142,14 @@
 .shell-new-mobile .shell-new-icon {
   width: 2.75rem;
   height: 2.75rem;
-  border-radius: 9999px;
-  background: var(--cobalt, #494fdf);
-  color: var(--cobalt-ink, #ffffff);
-  box-shadow: 0 6px 16px rgba(73, 79, 223, 0.28);
+  border-radius: var(--radius-pill);
+  background: var(--cobalt);
+  color: var(--cobalt-ink);
+  box-shadow: var(--elevation-fab);
 }
 
 .shell-new-mobile:hover:not(:disabled) .shell-new-icon {
-  background: var(--cobalt-hover, #3a40c4);
+  background: var(--cobalt-hover);
 }
 
 @media (min-width: 64rem) {
@@ -171,6 +175,7 @@
     padding: max(1.75rem, env(safe-area-inset-top)) 1.25rem max(1.75rem, env(safe-area-inset-bottom)) max(1.25rem, env(safe-area-inset-left));
     border: 0;
     border-inline-end: 1px solid var(--line);
+    box-shadow: none;
     overflow-y: auto;
   }
 
@@ -198,13 +203,13 @@
   .shell-link,
   .shell-new.shell-new-desktop {
     display: flex;
-    min-height: 3rem;
+    min-height: 44px;
     flex-direction: row;
     justify-content: flex-start;
     gap: 0.7rem;
-    padding-inline: 0.8rem;
-    border-radius: 0.9rem;
-    font-size: 0.925rem;
+    padding: 0.5rem 0.875rem;
+    border-radius: var(--radius-pill);
+    font-size: 0.875rem;
     text-align: start;
   }
 
@@ -218,20 +223,23 @@
     box-shadow: none;
   }
 
-  .shell-link[aria-current="page"],
+  .shell-link[aria-current="page"] .shell-link-icon,
+  .shell-link:hover .shell-link-icon { background: transparent; }
+
   .shell-link:hover { background: var(--soft); }
+  .shell-link[aria-current="page"] { background: var(--cobalt-tint); color: var(--cobalt-text); }
 
   .shell-new.shell-new-desktop {
     margin-top: 1rem;
     padding-inline: 1rem;
     justify-content: center;
-    border-radius: 9999px;
-    background: var(--cobalt, #494fdf);
-    color: var(--cobalt-ink, #ffffff);
+    border-radius: var(--radius-pill);
+    background: var(--cobalt);
+    color: var(--cobalt-ink);
   }
 
   .shell-new.shell-new-desktop:hover:not(:disabled) {
-    background: var(--cobalt-hover, #3a40c4);
+    background: var(--cobalt-hover);
   }
 
   .shell-install-desktop {
@@ -240,24 +248,24 @@
     justify-content: flex-start;
     gap: 0.7rem;
     min-width: 0;
-    min-height: 3rem;
+    min-height: 44px;
     margin-top: auto;
-    padding: 0.5rem 0.8rem;
-    border-radius: 0.9rem;
+    padding: 0.5rem 0.875rem;
+    border-radius: var(--radius-pill);
     background: transparent;
     color: var(--muted);
     font-size: 0.875rem;
-    font-weight: 700;
+    font-weight: 600;
     line-height: 1.25;
     text-align: start;
-    transition: background-color var(--fast, 120ms) var(--ease, ease-out),
-      color var(--fast, 120ms) var(--ease, ease-out),
-      transform var(--fast, 120ms) var(--ease, ease-out);
+    transition: background-color var(--fast, 140ms) var(--ease, ease-out),
+      color var(--fast, 140ms) var(--ease, ease-out),
+      transform var(--fast, 140ms) var(--ease, ease-out);
   }
 
   .shell-install-desktop:hover {
     background: var(--soft);
-    color: var(--green);
+    color: var(--cobalt-text);
   }
 
   .shell-install-desktop:active { transform: scale(0.96); }

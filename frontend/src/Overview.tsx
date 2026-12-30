@@ -108,13 +108,21 @@ function monthComparison(expenses: Expense[], rows: Expense[], date: string, tot
   );
   const change = (cutoff === null ? total : sumThrough(rows)) - sumThrough(previousRows);
 
-  if (cutoff === null) return change === 0
-    ? "Mesmo total do mês anterior"
-    : `${money(Math.abs(change))} a ${change > 0 ? "mais" : "menos"} que no mês anterior`;
+  if (cutoff === null) {
+    return {
+      favorable: change < 0,
+      text: change === 0
+        ? "Mesmo total do mês anterior"
+        : `${money(Math.abs(change))} a ${change > 0 ? "mais" : "menos"} que no mês anterior`,
+    };
+  }
 
-  return change === 0
-    ? `Até o dia ${cutoff}, o total é igual ao do mesmo intervalo do mês anterior`
-    : `Até o dia ${cutoff}, ${money(Math.abs(change))} a ${change > 0 ? "mais" : "menos"} que no mesmo intervalo do mês anterior`;
+  return {
+    favorable: change < 0,
+    text: change === 0
+      ? `Até o dia ${cutoff}, o total é igual ao do mesmo intervalo do mês anterior`
+      : `Até o dia ${cutoff}, ${money(Math.abs(change))} a ${change > 0 ? "mais" : "menos"} que no mesmo intervalo do mês anterior`,
+  };
 }
 
 export function Overview({
@@ -149,7 +157,14 @@ export function Overview({
             ? `${rows.length} ${rows.length === 1 ? "gasto registrado" : "gastos registrados"}`
             : loading ? "Consultando gastos…" : "Histórico indisponível"}
         </span>
-        {comparison && <span className="previous-total">{comparison}</span>}
+        {comparison && (
+          <span
+            className="previous-total"
+            data-trend={comparison.favorable ? "positive" : undefined}
+          >
+            {comparison.text}
+          </span>
+        )}
       </div>
     </section>
   );
