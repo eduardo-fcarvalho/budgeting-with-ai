@@ -150,6 +150,7 @@ function Book({ diary }: { diary: Diary }) {
   const [period, setPeriod] = useState<Period>("month");
   const [date, setDate] = useState(localDate);
   const [homeCategory, setHomeCategory] = useState<string | null>(null);
+  const [historySearch, setHistorySearch] = useState("");
   const [historyCategories, setHistoryCategories] = useState<string[]>([]);
   const [historyPayment, setHistoryPayment] = useState<PaymentMethod | "all">("all");
   const [historyInstallment, setHistoryInstallment] = useState<"all" | "single" | "installment">("all");
@@ -233,6 +234,7 @@ function Book({ diary }: { diary: Diary }) {
   }
 
   function clearHistoryFilters() {
+    setHistorySearch("");
     setHistoryCategories([]);
     setHistoryPayment("all");
     setHistoryInstallment("all");
@@ -257,6 +259,7 @@ function Book({ diary }: { diary: Diary }) {
   }
 
   function openHistory(category: string | null) {
+    setHistorySearch("");
     setHistoryCategories(category ? [category] : []);
     setHistoryPayment("all");
     setHistoryInstallment("all");
@@ -305,15 +308,32 @@ function Book({ diary }: { diary: Diary }) {
     }
   }
   const rows = periodRows(expenses, period, date);
-  const minAmountCents = cents(historyMin);
-  const maxAmountCents = cents(historyMax);
+  const historyMinTrimmed = historyMin.trim();
+  const historyMaxTrimmed = historyMax.trim();
+  const minAmountCents = historyMinTrimmed ? cents(historyMinTrimmed) : null;
+  const maxAmountCents = historyMaxTrimmed ? cents(historyMaxTrimmed) : null;
+  const minAmountInvalid = Boolean(historyMinTrimmed && minAmountCents === null);
+  const maxAmountInvalid = Boolean(historyMaxTrimmed && maxAmountCents === null);
+  const rangeInverted =
+    minAmountCents !== null && maxAmountCents !== null && minAmountCents > maxAmountCents;
+  const rangeError =
+    minAmountInvalid || maxAmountInvalid
+      ? "Informe um valor válido em reais."
+      : rangeInverted
+        ? "O valor mínimo não pode ser maior que o máximo."
+        : "";
   const activeHiddenFilters =
     (historyPayment !== "all" ? 1 : 0) +
     (historyInstallment !== "all" ? 1 : 0) +
     (minAmountCents !== null ? 1 : 0) +
     (maxAmountCents !== null ? 1 : 0);
-  const hasHistoryFilters = historyCategories.length > 0 || activeHiddenFilters > 0;
+  const hasHistoryFilters =
+    Boolean(historySearch.trim()) ||
+    historyCategories.length > 0 ||
+    activeHiddenFilters > 0 ||
+    Boolean(historyMinTrimmed || historyMaxTrimmed);
   const filteredHistoryRows = filterHistoryExpenses(rows, {
+    search: historySearch,
     categories: historyCategories,
     paymentMethod: historyPayment,
     installmentType: historyInstallment,
@@ -391,6 +411,8 @@ function Book({ diary }: { diary: Diary }) {
         categoryIcons={data?.categoryIcons}
         periodLabel={periodName(period, date)}
         recent={recent}
+        searchControlled={!recent}
+        searchQuery={recent ? "" : historySearch}
         headingRef={recent ? recentHeading : undefined}
         onHistory={() => openHistory(homeCategory)}
       />
@@ -458,6 +480,16 @@ function Book({ diary }: { diary: Diary }) {
             <>
               <div className="period-panel"><PeriodControls {...controls} /></div>
               <section className="history-filters-panel" aria-label="Filtros do histórico">
+                <label className="history-search">
+                  <span>Buscar no histórico</span>
+                  <input
+                    type="search"
+                    placeholder="Descrição, categoria ou pagamento"
+                    value={historySearch}
+                    disabled={!ready}
+                    onChange={(event) => setHistorySearch(event.currentTarget.value)}
+                  />
+                </label>
                 <div className="history-category-chips" role="group" aria-label="Filtrar por categoria">
                   <button
                     type="button"
@@ -575,6 +607,8 @@ function Book({ diary }: { diary: Diary }) {
                           inputMode="decimal"
                           placeholder="0,00"
                           value={historyMin}
+                          aria-invalid={minAmountInvalid || rangeInverted || undefined}
+                          aria-describedby={rangeError ? "history-range-error" : undefined}
                           onChange={(event) => setHistoryMin(event.currentTarget.value)}
                         />
                       </label>
@@ -585,10 +619,17 @@ function Book({ diary }: { diary: Diary }) {
                           inputMode="decimal"
                           placeholder="0,00"
                           value={historyMax}
+                          aria-invalid={maxAmountInvalid || rangeInverted || undefined}
+                          aria-describedby={rangeError ? "history-range-error" : undefined}
                           onChange={(event) => setHistoryMax(event.currentTarget.value)}
                         />
                       </label>
                     </div>
+                    {rangeError && (
+                      <p id="history-range-error" className="history-filter-error" role="alert">
+                        {rangeError}
+                      </p>
+                    )}
                   </div>
                 )}
               </section>

@@ -134,7 +134,12 @@ export function totals(rows: Expense[]) {
   );
 }
 
+export function normalizeSearch(text: string): string {
+  return text.normalize("NFD").replace(/\p{M}/gu, "").toLocaleLowerCase("pt-BR");
+}
+
 export type HistoryFilters = {
+  search?: string;
   categories?: string[];
   paymentMethod?: PaymentMethod | "all";
   installmentType?: "all" | "single" | "installment";
@@ -146,6 +151,7 @@ export function filterHistoryExpenses(
   rows: Expense[],
   filters: HistoryFilters,
 ): Expense[] {
+  const query = filters.search ? normalizeSearch(filters.search.trim()) : "";
   const selectedCategories =
     filters.categories && filters.categories.length > 0
       ? new Set(filters.categories)
@@ -165,6 +171,14 @@ export function filterHistoryExpenses(
       : null;
 
   return rows.filter((row) => {
+    if (
+      query &&
+      ![row.description, row.category, paymentMethodLabel(row.paymentMethod)].some((text) =>
+        normalizeSearch(text).includes(query),
+      )
+    ) {
+      return false;
+    }
     if (selectedCategories && !selectedCategories.has(row.category)) return false;
     if (payment && row.paymentMethod !== payment) return false;
     const isInstallment = Boolean(

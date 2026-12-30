@@ -18,7 +18,10 @@ export function CategorySettings({ diary }: { diary: ReturnType<typeof useDiary>
   const [status, setStatus] = useState("");
   const [pending, setPending] = useState(false);
   const [editingCategory, setEditingCategory] = useState<string | null>(null);
+  const [confirmingDelete, setConfirmingDelete] = useState<string | null>(null);
+  const [deleteError, setDeleteError] = useState<{ category: string; text: string } | null>(null);
   const iconTriggers = useRef(new Map<string, HTMLButtonElement>());
+  const deleteTriggers = useRef(new Map<string, HTMLButtonElement>());
 
   const categories = diary.data?.categories ?? [];
   const categoryIcons = diary.data?.categoryIcons;
@@ -33,6 +36,8 @@ export function CategorySettings({ diary }: { diary: ReturnType<typeof useDiary>
       return;
     }
     setError("");
+    setDeleteError(null);
+    setConfirmingDelete(null);
     setStatus("");
     setPending(true);
     try {
@@ -51,6 +56,8 @@ export function CategorySettings({ diary }: { diary: ReturnType<typeof useDiary>
   async function chooseIcon(category: string, icon: CategoryIconId) {
     if (disabled) return;
     setError("");
+    setDeleteError(null);
+    setConfirmingDelete(null);
     setStatus("");
     setPending(true);
     try {
@@ -68,14 +75,17 @@ export function CategorySettings({ diary }: { diary: ReturnType<typeof useDiary>
   async function removeCategory(category: string) {
     if (disabled) return;
     setError("");
+    setDeleteError(null);
     setStatus("");
     setPending(true);
     try {
       if (editingCategory === category) setEditingCategory(null);
       await diary.deleteCategory(category);
+      setConfirmingDelete(null);
       setStatus(`Categoria "${category}" excluída.`);
     } catch (err) {
-      setError(message(err));
+      setConfirmingDelete(null);
+      setDeleteError({ category, text: message(err) });
     } finally {
       setPending(false);
     }
@@ -142,11 +152,53 @@ export function CategorySettings({ diary }: { diary: ReturnType<typeof useDiary>
                     className="text category-delete"
                     aria-label={`Excluir categoria ${category}`}
                     disabled={disabled}
-                    onClick={() => void removeCategory(category)}
+                    ref={(button) => {
+                      if (button) deleteTriggers.current.set(category, button);
+                      else deleteTriggers.current.delete(category);
+                    }}
+                    onClick={() => {
+                      setError("");
+                      setDeleteError(null);
+                      setStatus("");
+                      if (editingCategory === category) setEditingCategory(null);
+                      setConfirmingDelete(category);
+                    }}
                   >
                     <Icon name="trash" size={18} />
                   </button>
                 </div>
+                {confirmingDelete === category && (
+                  <div className="category-delete-confirm">
+                    <span>{`Excluir "${category}"?`}</span>
+                    <div className="category-delete-confirm-actions">
+                      <button
+                        type="button"
+                        className="danger"
+                        disabled={disabled}
+                        onClick={() => void removeCategory(category)}
+                      >
+                        Sim, excluir
+                      </button>
+                      <button
+                        type="button"
+                        className="text"
+                        autoFocus
+                        disabled={disabled}
+                        onClick={() => {
+                          setConfirmingDelete(null);
+                          deleteTriggers.current.get(category)?.focus();
+                        }}
+                      >
+                        Cancelar
+                      </button>
+                    </div>
+                  </div>
+                )}
+                {deleteError?.category === category && (
+                  <p className="category-item-error" role="alert">
+                    {deleteError.text}
+                  </p>
+                )}
                 {isOpen && (
                   <div
                     id={pickerId}

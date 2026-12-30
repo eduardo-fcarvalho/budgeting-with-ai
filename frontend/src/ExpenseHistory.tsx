@@ -2,7 +2,14 @@ import { useId, useRef, useState, type RefObject } from "react";
 import { message } from "./api";
 import { CategoryDot } from "./Breakdown";
 import { CategoryIcon, resolveCategoryIcon } from "./categoryIcons";
-import { categoryTone, localDate, money, paymentMethodLabel, type Expense } from "./domain";
+import {
+  categoryTone,
+  localDate,
+  money,
+  normalizeSearch,
+  paymentMethodLabel,
+  type Expense,
+} from "./domain";
 import { Icon } from "./Icon";
 
 const dayMonthFormat = new Intl.DateTimeFormat("pt-BR", {
@@ -36,10 +43,6 @@ function formatDayHeader(isoDate: string) {
   return `${capitalized} · ${dayMonth}`;
 }
 
-function normalizeSearch(text: string) {
-  return text.normalize("NFD").replace(/\p{M}/gu, "").toLocaleLowerCase("pt-BR");
-}
-
 export function ExpenseHistory({
   rows,
   ready,
@@ -56,6 +59,8 @@ export function ExpenseHistory({
   categoryIcons,
   periodLabel,
   recent = false,
+  searchControlled = false,
+  searchQuery = "",
   onHistory,
   headingRef,
 }: {
@@ -74,6 +79,8 @@ export function ExpenseHistory({
   categoryIcons?: Record<string, string>;
   periodLabel?: string;
   recent?: boolean;
+  searchControlled?: boolean;
+  searchQuery?: string;
   onHistory?: () => void;
   headingRef?: RefObject<HTMLHeadingElement | null>;
 }) {
@@ -86,12 +93,16 @@ export function ExpenseHistory({
   const [deleteError, setDeleteError] = useState("");
   const [deletedMessage, setDeletedMessage] = useState("");
   const [search, setSearch] = useState("");
-  const query = normalizeSearch(search.trim());
-  const matchingRows = query ? rows.filter((row) =>
-    [row.description, row.category, paymentMethodLabel(row.paymentMethod)].some((text) =>
-      normalizeSearch(text).includes(query),
-    )
-  ) : rows;
+  const activeSearch = searchControlled ? searchQuery : search;
+  const query = normalizeSearch(activeSearch.trim());
+  const matchingRows =
+    !searchControlled && query
+      ? rows.filter((row) =>
+          [row.description, row.category, paymentMethodLabel(row.paymentMethod)].some((text) =>
+            normalizeSearch(text).includes(query),
+          ),
+        )
+      : rows;
   const visibleRows = recent ? matchingRows.slice(0, 4) : matchingRows;
   const hasAnyFilter = Boolean(query || category || hasFilters);
   const groups = new Map<string, Expense[]>();
@@ -157,7 +168,7 @@ export function ExpenseHistory({
           </span>
         )}
       </div>
-      {!recent && (
+      {!recent && !searchControlled && (
         <label className="history-search">
           <span>Buscar no histórico</span>
           <input

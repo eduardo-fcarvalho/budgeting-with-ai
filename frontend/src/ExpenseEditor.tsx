@@ -153,6 +153,9 @@ export function ExpenseEditor({
   const [error, setError] = useState("");
   const [attempt, setAttempt] = useState(0);
   const [saving, setSaving] = useState(false);
+  const [newCategoryName, setNewCategoryName] = useState("");
+  const [creatingCategory, setCreatingCategory] = useState(false);
+  const [categoryCreateError, setCategoryCreateError] = useState("");
   const modal = useRef<HTMLDialogElement>(null);
   const confirmation = useRef<HTMLDialogElement>(null);
   const confirmationTitle = useRef<HTMLHeadingElement>(null);
@@ -396,6 +399,26 @@ export function ExpenseEditor({
     } else {
       setDraftToReview(null);
       show("manual");
+    }
+  }
+
+  async function createInlineCategory() {
+    if (creatingCategory || saving || diary.busy || !diary.online) return;
+    const trimmed = newCategoryName.trim();
+    if (!trimmed) {
+      setCategoryCreateError("Informe o nome da categoria pessoal.");
+      return;
+    }
+    setCategoryCreateError("");
+    setCreatingCategory(true);
+    try {
+      const created = await diary.createCategory(trimmed);
+      setCategory(created.name);
+      setNewCategoryName("");
+    } catch (err) {
+      setCategoryCreateError(message(err));
+    } finally {
+      setCreatingCategory(false);
     }
   }
 
@@ -696,6 +719,43 @@ export function ExpenseEditor({
           ) : (
             <div className="editor-empty-categories" id="editor-empty-categories">
               <p>Cadastre uma categoria pessoal antes de registrar gastos.</p>
+              <div className="editor-inline-category">
+                <label htmlFor="editor-new-category">Nova categoria pessoal</label>
+                <div className="editor-inline-category-row">
+                  <input
+                    id="editor-new-category"
+                    type="text"
+                    maxLength={80}
+                    value={newCategoryName}
+                    disabled={creatingCategory || saving || diary.busy || !diary.online}
+                    aria-invalid={Boolean(categoryCreateError)}
+                    aria-describedby={categoryCreateError ? "editor-new-category-error" : undefined}
+                    onChange={(event) => {
+                      setNewCategoryName(event.target.value);
+                      if (categoryCreateError) setCategoryCreateError("");
+                    }}
+                    onKeyDown={(event) => {
+                      if (event.key === "Enter") {
+                        event.preventDefault();
+                        void createInlineCategory();
+                      }
+                    }}
+                  />
+                  <button
+                    type="button"
+                    className="primary"
+                    disabled={creatingCategory || saving || diary.busy || !diary.online}
+                    onClick={() => void createInlineCategory()}
+                  >
+                    {creatingCategory ? "Criando…" : "Criar categoria"}
+                  </button>
+                </div>
+                {categoryCreateError && (
+                  <p className="editor-field-error" id="editor-new-category-error" role="alert">
+                    {categoryCreateError}
+                  </p>
+                )}
+              </div>
               {onManageCategories && (
                 <button type="button" className="secondary" onClick={onManageCategories}>
                   Gerenciar categorias

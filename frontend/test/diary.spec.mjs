@@ -1653,6 +1653,7 @@ test("gerenciar categorias pessoais em Ajustes trata 409 sem derrubar a sessão 
   await expect(input).toHaveAttribute("maxlength", "80");
 
   await section.getByRole("button", { name: "Excluir categoria Transporte" }).click();
+  await section.getByRole("button", { name: "Sim, excluir" }).click();
   const alert = section.getByRole("alert");
   await expect(alert).toHaveText("Não é possível excluir uma categoria pessoal que possui gastos.");
   await expect(page.getByRole("heading", { name: "Ajustes" })).toBeVisible();
@@ -1671,6 +1672,7 @@ test("gerenciar categorias pessoais em Ajustes trata 409 sem derrubar a sessão 
   await expect(page.getByRole("heading", { name: "Ajustes" })).toBeVisible();
 
   await section.getByRole("button", { name: "Excluir categoria Mercado" }).click();
+  await section.getByRole("button", { name: "Sim, excluir" }).click();
   await expect(alert).toHaveCount(0);
   await expect(section.getByRole("button", { name: "Excluir categoria Mercado" })).toHaveCount(0);
   expect(await section.getByRole("listitem").allTextContents()).toEqual(["Transporte"]);
@@ -3109,4 +3111,169 @@ test("polish: theme-color acompanha claro/escuro e modo escuro mantém zero erro
 
   expect(consoleErrors).toEqual([]);
   expect(pageErrors).toEqual([]);
+});
+
+test("tocar em .voice-orb dentro de Gravar gasto inicia gravação e anima .voice-pulse", async ({ page, context }) => {
+  account = null;
+  const email = "voice-orb-trigger@example.test";
+  accountCategories.set(email, new Set(["Alimentação"]));
+  await context.grantPermissions(["microphone"], { origin: url });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.clock.setFixedTime(new Date(2026, 2, 15, 12));
+  await page.goto(url);
+  await login(page, email);
+
+  await page.getByRole("button", { name: "Novo gasto" }).click();
+  const voiceDialog = page.getByRole("dialog", { name: "Registro por voz" });
+  const trigger = voiceDialog.getByRole("button", { name: "Gravar gasto", exact: true });
+  await expect(trigger).toHaveCount(1);
+  const orb = trigger.locator(".voice-orb");
+  await expect(orb).toBeVisible();
+  await orb.click();
+
+  const recorder = voiceDialog.locator(".voice-recorder");
+  await expect(recorder).toHaveAttribute("data-state", "recording");
+  await expect(voiceDialog.getByRole("button", { name: "Parar e interpretar" })).toBeVisible();
+  const pulseAnimation = await recorder.locator(".voice-pulse span").first().evaluate(
+    (element) => getComputedStyle(element).animationName,
+  );
+  expect(pulseAnimation).toBe("voice-processing");
+  await voiceDialog.getByRole("button", { name: "Cancelar gravação" }).click();
+  await expect(recorder).toHaveAttribute("data-state", "idle");
+});
+
+test("criação inline de categoria com 0 categorias preserva rascunho de voz e confirma gasto sem sair do modal", async ({ page, context }) => {
+  account = null;
+  const email = "inline-categoria-rascunho@example.test";
+  await context.grantPermissions(["microphone"], { origin: url });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.clock.setFixedTime(new Date(2026, 2, 15, 12));
+  await page.route(url + "/api/drafts", (route) =>
+    route.fulfill({
+      json: {
+        description: "Padaria da esquina",
+        amount: 2450,
+        date: "2026-03-15",
+        category: null,
+        paymentMethod: "pix",
+      },
+    }),
+  );
+  await page.goto(url);
+  await login(page, email);
+
+  await page.getByRole("button", { name: "Novo gasto" }).click();
+  await page.getByRole("button", { name: "Gravar gasto" }).click();
+  const stop = page.getByRole("button", { name: "Parar e interpretar" });
+  await expect(stop).toBeEnabled();
+  await page.waitForTimeout(450);
+  await stop.click();
+
+  const review = page.getByRole("dialog", { name: "Revisar rascunho" });
+  await expect(review.getByLabel("Descrição")).toHaveValue("Padaria da esquina");
+  await expect(review.getByLabel("Valor (R$)", { exact: true })).toHaveValue("24,50");
+  await expect(review.getByRole("button", { name: "Gerenciar categorias" })).toBeVisible();
+
+  await review.getByRole("button", { name: "Criar categoria" }).click();
+  await expect(review.getByRole("alert")).toHaveText("Informe o nome da categoria pessoal.");
+
+  await review.getByLabel("Nova categoria pessoal").fill("Padaria");
+  await review.getByRole("button", { name: "Criar categoria" }).click();
+
+  await expect(review.getByLabel("Categoria", { exact: true })).toHaveValue("Padaria");
+  await expect(review.getByLabel("Descrição")).toHaveValue("Padaria da esquina");
+  await expect(review.getByLabel("Valor (R$)", { exact: true })).toHaveValue("24,50");
+  await review.getByRole("button", { name: "Confirmar gasto" }).click();
+
+  await expect(review).toHaveCount(0);
+  await expect(page.getByRole("heading", { name: "Padaria da esquina" })).toBeVisible();
+});
+
+test("exclusão de categoria em Ajustes exige confirmação em 2 passos e exibe erro 409 inline na linha", async ({ page }) => {
+  account = null;
+  const email = "confirmacao-categoria@example.test";
+  profiles.set(
+    email,
+    new Map([
+      ["c1", { id: "c1", date: "2026-03-15", description: "Passagem", amount: 500, category: "Transporte", paymentMethod: "pix" }],
+    ]),
+  );
+  accountCategories.set(email, new Set(["Transporte", "Lazer"]));
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.clock.setFixedTime(new Date(2026, 2, 15, 12));
+  await page.goto(url + "/#ajustes");
+  await login(page, email);
+
+  const section = page.getByRole("region", { name: "Categorias pessoais" });
+  const lazerItem = section.locator("li.category-item", { hasText: "Lazer" });
+  const deleteLazer = lazerItem.getByRole("button", { name: "Excluir categoria Lazer" });
+  await deleteLazer.click();
+  await expect(lazerItem.getByText('Excluir "Lazer"?')).toBeVisible();
+  const cancelBtn = lazerItem.getByRole("button", { name: "Cancelar" });
+  await expect(cancelBtn).toBeFocused();
+  await cancelBtn.click();
+  await expect(lazerItem.getByText('Excluir "Lazer"?')).toHaveCount(0);
+  await expect(deleteLazer).toBeFocused();
+  await expect(lazerItem).toBeVisible();
+
+  await deleteLazer.click();
+  await lazerItem.getByRole("button", { name: "Sim, excluir" }).click();
+  await expect(section.locator("li.category-item", { hasText: "Lazer" })).toHaveCount(0);
+
+  const transporteItem = section.locator("li.category-item", { hasText: "Transporte" });
+  await transporteItem.getByRole("button", { name: "Excluir categoria Transporte" }).click();
+  await transporteItem.getByRole("button", { name: "Sim, excluir" }).click();
+  await expect(transporteItem.getByRole("alert")).toHaveText(
+    "Não é possível excluir uma categoria pessoal que possui gastos.",
+  );
+});
+
+test("busca no Histórico sincroniza com EvolutionChart, Limpar filtros limpa a busca e min > max exibe alerta inline", async ({ page }) => {
+  account = null;
+  const email = "busca-grafico-faixa@example.test";
+  profiles.set(
+    email,
+    new Map([
+      ["s1", { id: "s1", description: "Café especial", amount: 1800, date: "2026-03-03", category: "Café", paymentMethod: "pix" }],
+      ["s2", { id: "s2", description: "Passagem de ônibus", amount: 600, date: "2026-03-10", category: "Transporte", paymentMethod: "cash" }],
+      ["s3", { id: "s3", description: "Jantar", amount: 9500, date: "2026-03-15", category: "Alimentação", paymentMethod: "credit" }],
+    ]),
+  );
+  accountCategories.set(email, new Set(["Café", "Transporte", "Alimentação"]));
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.clock.setFixedTime(new Date(2026, 2, 15, 12));
+  await page.goto(url + "/#historico");
+  await login(page, email);
+
+  const chart = page.getByRole("region", { name: "Evolução no período" });
+  await expect(chart.locator(".evolution-point")).toHaveCount(3);
+
+  const search = page.getByRole("searchbox", { name: "Buscar no histórico" });
+  await search.fill("onibus");
+  await expect(page.getByRole("heading", { name: "Passagem de ônibus" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Jantar" })).toHaveCount(0);
+  await expect(chart.locator(".evolution-point")).toHaveCount(1);
+
+  await page.locator(".history-filters-panel").getByRole("button", { name: "Limpar filtros" }).click();
+  await expect(search).toHaveValue("");
+  await expect(chart.locator(".evolution-point")).toHaveCount(3);
+  await expect(page.getByRole("heading", { name: "Jantar" })).toBeVisible();
+
+  await page.getByRole("button", { name: /^Filtros/ }).click();
+  const minInput = page.getByLabel("Valor mínimo (R$)");
+  const maxInput = page.getByLabel("Valor máximo (R$)");
+  await minInput.fill("abc");
+  await expect(minInput).toHaveAttribute("aria-invalid", "true");
+  await expect(page.locator(".history-filters-panel").getByRole("alert")).toHaveText(
+    "Informe um valor válido em reais.",
+  );
+
+  await minInput.fill("100,00");
+  await maxInput.fill("20,00");
+  await expect(minInput).toHaveAttribute("aria-invalid", "true");
+  await expect(maxInput).toHaveAttribute("aria-invalid", "true");
+  await expect(page.locator(".history-filters-panel").getByRole("alert")).toHaveText(
+    "O valor mínimo não pode ser maior que o máximo.",
+  );
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
 });

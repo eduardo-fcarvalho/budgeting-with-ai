@@ -107,12 +107,34 @@ export function VoiceRecorder({
     state === "sending" ||
     (state === "idle" && (!diary.online || diary.busy));
 
+  const remainingSeconds = Math.max(0, limitSeconds - elapsed);
+  const triggerLabel =
+    state === "idle"
+      ? "Gravar gasto"
+      : state === "starting"
+        ? "Abrindo microfone…"
+        : state === "recording"
+          ? "Parar e interpretar"
+          : "Interpretando…";
+
   return (
     <div className="voice-recorder" data-state={state}>
       <div className="voice-stage">
-        <div className="voice-orb" aria-hidden="true">
-          <Icon name={state === "sending" ? "sparkles" : "mic"} />
-        </div>
+        <button
+          type="button"
+          className="voice-record-trigger"
+          ref={button}
+          data-editor-focus={diary.online ? "" : undefined}
+          aria-disabled={unavailable}
+          onClick={() => {
+            if (!unavailable) void (state === "recording" ? finish() : start());
+          }}
+        >
+          <span className="voice-orb" aria-hidden="true">
+            <Icon name={state === "sending" ? "sparkles" : "mic"} />
+          </span>
+          <span className="voice-record-label">{triggerLabel}</span>
+        </button>
         <div className="voice-pulse" aria-hidden="true">
           <span />
           <span />
@@ -123,6 +145,11 @@ export function VoiceRecorder({
         <div className="voice-timer" role="timer" aria-label="Tempo de gravação">
           00:{String(elapsed).padStart(2, "0")} <span>/ 00:30</span>
         </div>
+        {state === "recording" && elapsed >= 25 && (
+          <p className="voice-limit-warning" aria-live="polite">
+            Restam {remainingSeconds}s para o limite de 30s.
+          </p>
+        )}
       </div>
       <p className="voice-status" role="status">
         {diary.online ? statusText[state] : "A gravação precisa de conexão."}
@@ -131,24 +158,6 @@ export function VoiceRecorder({
         Ex.: “Almoço 35 reais no Pix” ou “Tênis 300 em 3x no crédito”
       </p>
       {error && <p className="editor-alert" role="alert">{error}</p>}
-      <button
-        type="button"
-        className="primary voice-record"
-        ref={button}
-        data-editor-focus={diary.online ? "" : undefined}
-        aria-disabled={unavailable}
-        onClick={() => {
-          if (!unavailable) void (state === "recording" ? finish() : start());
-        }}
-      >
-        {state === "idle"
-          ? "Gravar gasto"
-          : state === "starting"
-            ? "Abrindo microfone…"
-            : state === "recording"
-              ? "Parar e interpretar"
-              : "Interpretando…"}
-      </button>
       {(state === "starting" || state === "recording") && (
         <button type="button" className="text" onClick={cancel}>
           Cancelar gravação

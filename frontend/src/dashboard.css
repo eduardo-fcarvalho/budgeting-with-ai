@@ -771,6 +771,17 @@ button.evolution-legend-chip:hover {
 }
 
 .history-filter-range input:focus { border-color: var(--cobalt); }
+.history-filter-range input[aria-invalid="true"] { border-color: var(--danger-ink); }
+.history-filter-error {
+  margin: 0;
+  color: var(--danger-ink);
+  font-size: 0.8125rem;
+  font-weight: 600;
+}
+.history-filters-panel .history-search {
+  margin-bottom: 0;
+  max-inline-size: none;
+}
 
 .history-link { display: inline-flex; align-items: center; gap: 0.35rem; font-size: 0.8125rem; }
 

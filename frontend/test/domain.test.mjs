@@ -8,6 +8,7 @@ import {
   filterHistoryExpenses,
   localDate,
   movePeriod,
+  normalizeSearch,
   paymentMethodLabel,
   periodRows,
   sampleTickIndices,
@@ -414,5 +415,26 @@ test("filterHistoryExpenses combina múltiplas categorias, pagamento, parcelamen
       maxAmount: 20000,
     }).map((r) => r.id),
     ["4"],
+  );
+  assert.equal(normalizeSearch("  Alimentação  "), "  alimentacao  ");
+  assert.deepEqual(
+    filterHistoryExpenses(rows, { search: "onibus" }).map((r) => r.id),
+    ["5"],
+  );
+  assert.deepEqual(
+    filterHistoryExpenses(rows, { search: "ALIMENTACAO" }).map((r) => r.id),
+    ["2"],
+  );
+  assert.deepEqual(
+    filterHistoryExpenses(rows, { search: "credito" }).map((r) => r.id),
+    ["3", "4"],
+  );
+  assert.deepEqual(
+    filterHistoryExpenses(rows, { search: "dinheiro" }).map((r) => r.id),
+    ["5"],
+  );
+  assert.deepEqual(
+    filterHistoryExpenses(rows, { search: "  cafe  ", paymentMethod: "pix" }).map((r) => r.id),
+    ["1"],
   );
 });
