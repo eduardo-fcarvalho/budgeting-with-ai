@@ -13,15 +13,12 @@ A validação nos dois celulares e a decisão de publicação seguem pendentes.
 Consulte o [registro do piloto](docs/versoes/piloto.md), o [briefing](docs/briefing.md), a
 [decisão sobre categorias manuais e filtros](docs/adr/0006-categorias-manuais-e-filtros.md), a
 [decisão sobre convite temporário e sessão](docs/adr/0007-convite-temporario-e-sessao.md), a
-[decisão sobre parcelamento mensal](docs/adr/0008-parcelamento-mensal.md) e a
-[decisão sobre forma de pagamento](docs/adr/0009-forma-de-pagamento.md) ([Issue #50](https://github.com/eduardo-fcarvalho/budgeting-with-ai/issues/50)).
+[decisão sobre parcelamento mensal](docs/adr/0008-parcelamento-mensal.md), a
+[decisão sobre forma de pagamento](docs/adr/0009-forma-de-pagamento.md) ([Issue #50](https://github.com/eduardo-fcarvalho/budgeting-with-ai/issues/50)), a
+[decisão sobre ícones de categoria](docs/adr/0010-icones-de-categoria.md) e o
+[Design System do Ecoa](DESIGN.md) ([Issue #54](https://github.com/eduardo-fcarvalho/budgeting-with-ai/issues/54)).
 
-No celular, **Ajustes** gerencia as categorias pessoais (`POST` e `DELETE /api/categories`) e **Novo gasto**
-oferece registro manual e por voz com seleção restrita às categorias cadastradas, forma de pagamento estruturada e suporte a parcelamento
-mensal no crédito (edição individual preservando o grupo, conversão de gasto antigo à vista em parcelado e exclusão da parcela ou do parcelamento inteiro). O painel mostra os totais
-por categoria pessoal no dia, semana, mês ou ano selecionado e permite filtrar o histórico na interface ou
-via `GET /api/expenses` (`from`, `to`, `category`, `paymentMethod`, `q`, `minAmount`, `maxAmount`), mantendo a carga completa
-sem parâmetros para a cópia offline. O tema pode ser claro ou escuro. Quando a PWA ainda não está instalada,
+No celular, a navegação traz três abas (**Início**, **Histórico** e **Ajustes**) acompanhadas pelo botão flutuante Cobalto de microfone (**Novo gasto**), que abre diretamente a captura por voz em um toque (ou o preenchimento manual quando offline ou sem voz configurada). **Ajustes** gerencia as categorias pessoais (`GET`, `POST`, `PUT` e `DELETE /api/categories`) com ícones SVG locais escolhidos automaticamente pela IA (sob o teto compartilhado de IA) e ajustáveis manualmente, além da confirmação de saída e do bloco **Sobre o Ecoa**. O editor exige categoria cadastrada, forma de pagamento estruturada e suporta parcelamento mensal no crédito (edição individual preservando o grupo, conversão de gasto antigo à vista em parcelado e exclusão da parcela ou do parcelamento inteiro). **Início** exibe o resumo do período e o gráfico interativo por categoria (Donut ou Barras SVG); **Histórico** reúne a evolução em linhas e pontos SVG, chips de categoria com quebra de linha (`Ver mais (+N)`), filtros avançados recolhíveis e extrato com subtotal diário e expansão por toque, mantendo a carga completa sem parâmetros em `GET /api/expenses` para a cópia offline. O tema pode ser claro ou escuro. Quando a PWA ainda não está instalada,
 **Ajustes** (e a barra lateral no desktop) exibem **Adicionar à tela inicial**, com prompt nativo no Android
 e instruções curtas no iOS.
 
