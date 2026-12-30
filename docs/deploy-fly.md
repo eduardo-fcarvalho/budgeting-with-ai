@@ -98,6 +98,20 @@ flyctl ssh console --app budgeting-eduardo-piloto -C 'gosu 10001:10001 /opt/java
 
 [ADR 0007](adr/0007-convite-temporario-e-sessao.md)
 
+## Deploy automatizado via GitHub Actions
+
+O workflow `.github/workflows/deploy.yaml` publica automaticamente no Fly.io sempre que o workflow **CI** concluir com sucesso em `push` para `main` (e também aceita disparo manual em **Actions → Deploy Fly.io → Run workflow**).
+
+Para habilitar uma única vez:
+
+1. Gere um token restrito exclusivamente ao aplicativo do piloto:
+   ```bash
+   flyctl tokens create deploy --app budgeting-eduardo-piloto --name github-actions-deploy
+   ```
+2. No GitHub, abra **Settings → Environments**, crie o environment `production` (opcionalmente restringindo-o à branch `main` e/ou exigindo aprovação manual de 1 clique) e cadastre o secret `FLY_API_TOKEN` com o valor gerado.
+
+O workflow executa apenas no repositório original (`eduardo-fcarvalho/budgeting-with-ai`), nunca em PRs ou forks, faz o build Docker localmente no runner do GitHub (`--ha=false --local-only --yes`, mantendo 1 única máquina e sem custo extra no Fly.io) e verifica `GET /readyz` (`200`) ao final. Os segredos da aplicação (`POSTGRES_PASSWORD`, `GEMINI_API_KEY`, backup B2) permanecem somente no Fly.io.
+
 ## Conferir e recuperar backups
 
 Após o app responder, o agendador faz uma cópia por dia UTC. Se falhar, tenta de novo em 15 minutos. O log `Backup diário confirmado` registra o envio. Para testar uma cópia com as duas contas já criadas, rode um backup adicional com um nome distinto:
