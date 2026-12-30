@@ -108,7 +108,7 @@ Para habilitar uma única vez:
    ```bash
    flyctl tokens create deploy --app budgeting-eduardo-piloto --name github-actions-deploy
    ```
-2. No GitHub, abra **Settings → Environments**, crie o environment `production` (opcionalmente restringindo-o à branch `main` e/ou exigindo aprovação manual de 1 clique) e cadastre o secret `FLY_API_TOKEN` com o valor gerado.
+2. No GitHub, abra **Settings → Environments**, crie o environment `production` restrito à branch `main`, habilite **Required reviewers** (mantendo a publicação como decisão separada do merge com aprovação em 1 clique, conforme [processo.md](processo.md)) e cadastre o secret `FLY_API_TOKEN` com o valor gerado. Caso deseje publicação totalmente automática a cada merge verde em `main`, basta omitir *Required reviewers*.
 
 O workflow executa apenas no repositório original (`eduardo-fcarvalho/budgeting-with-ai`), nunca em PRs ou forks, faz o build Docker localmente no runner do GitHub (`--ha=false --local-only --yes`, mantendo 1 única máquina e sem custo extra no Fly.io) e verifica `GET /readyz` (`200`) ao final. Os segredos da aplicação (`POSTGRES_PASSWORD`, `GEMINI_API_KEY`, backup B2) permanecem somente no Fly.io.
 
