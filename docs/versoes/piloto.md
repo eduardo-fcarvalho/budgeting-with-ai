@@ -10,8 +10,8 @@ na avaliação local. O uso da PWA nos dois celulares ainda precisa ser validado
 - Redesenho da interface **Ecoa** ("A Caderneta Cobalto", [DESIGN.md](../../DESIGN.md), [Issue #54](https://github.com/eduardo-fcarvalho/budgeting-with-ai/issues/54)):
   paleta neutra de alto contraste WCAG AA (claro e escuro) com acento Cobalto (`#494fdf`),
   navegação consolidada em 3 abas (**Início**, **Histórico** e **Ajustes**) + FAB circular de microfone
-  que abre direto a captura por voz em 1 toque (com alternativa manual discreta e degradação automática
-  quando offline ou sem voz), ocultação do selo `Online` quando conectado, gráficos SVG interativos
+  que abre direto a captura por voz em 1 toque (com alternativa manual discreta, entrada direta manual quando
+  a voz está desativada e modo somente leitura offline), ocultação do selo `Online` quando conectado, gráficos SVG interativos
   (Donut/Barras por categoria com agrupamento top 5 + `Outras`, e Evolução em linhas e pontos no Histórico),
   extrato em cartão único com subtotal diário e expansão por toque, filtros de categoria com quebra de linha
   (`Todas` + 3 + `Ver mais (+N)`) e gaveta recolhível de filtros avançados, confirmação explícita ao sair
@@ -141,7 +141,7 @@ antes da publicação. O ensaio pago de voz continua manual.
 ## Interface e análise por categoria
 
 - As categorias pessoais são listadas, criadas (com ícone SVG escolhido pela IA ou fallback local), ajustadas manualmente quanto ao ícone e excluídas (quando sem gastos) na aba **Ajustes**.
-- A navegação é composta por três abas (**Início**, **Histórico** e **Ajustes**) e pelo botão principal Cobalto de microfone (**Novo gasto**), que abre diretamente a captura por voz em um toque (com alternativa discreta **Preencher manualmente** ou entrada direta manual quando offline/sem voz). O editor exige escolher uma categoria pessoal
+- A navegação é composta por três abas (**Início**, **Histórico** e **Ajustes**) e pelo botão principal Cobalto de microfone (**Novo gasto**), que abre diretamente a captura por voz em um toque (com alternativa discreta **Preencher manualmente**, entrada direta manual quando a voz está desativada e consulta somente leitura quando offline). O editor exige escolher uma categoria pessoal
   cadastrada (por seletor ou atalhos); sem categorias pessoais, orienta e leva a **Ajustes** (**Gerenciar categorias**),
   e rascunhos de voz sem categoria correspondente retornam `null` para escolha manual antes de confirmar.
   [Design System do Ecoa](../../DESIGN.md) ·

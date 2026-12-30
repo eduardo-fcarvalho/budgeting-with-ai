@@ -402,7 +402,7 @@ function Book({ diary }: { diary: Diary }) {
       <AppShell
         screen={screen}
         onNavigate={navigate}
-        onNew={() => openEditor(voiceDisabled || !online ? "manual" : "voice")}
+        onNew={() => openEditor(voiceDisabled ? "manual" : "voice")}
         onInstall={installPrompt.canInstall ? () => void handleInstall() : undefined}
         online={online}
         busy={busy}
