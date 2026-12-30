@@ -2932,3 +2932,181 @@ test("Ajustes exibe bloco recolhido Sobre o Ecoa com versão, autor e link exter
   await expect(repoLink).toHaveAttribute("rel", "noopener noreferrer");
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
 });
+
+test("polish: theme-color acompanha claro/escuro e modo escuro mantém zero erros, zero overflow e foco visível em 390x844 e 1280x800", async ({ page }) => {
+  const consoleErrors = [];
+  const pageErrors = [];
+  page.on("console", (msg) => {
+    if (msg.type() === "error") consoleErrors.push(msg.text());
+  });
+  page.on("pageerror", (error) => pageErrors.push(error.message));
+
+  await page.emulateMedia({ colorScheme: "light" });
+  account = null;
+  const email = "polish-tema@example.test";
+  profiles.set(
+    email,
+    new Map([
+      ["p1", { id: "p1", description: "Almoço executivo", amount: 3850, date: "2026-03-15", category: "Alimentação", paymentMethod: "pix" }],
+      ["p2", { id: "p2", description: "Corrida centro", amount: 2400, date: "2026-03-10", category: "Transporte", paymentMethod: "debit" }],
+      ["p3", { id: "p3", description: "Cinema domingo", amount: 4500, date: "2026-03-05", category: "Lazer", paymentMethod: "credit" }],
+    ]),
+  );
+  accountCategories.set(email, new Set(["Alimentação", "Transporte", "Lazer"]));
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.clock.setFixedTime(new Date(2026, 2, 15, 12));
+  await page.goto(url);
+  await login(page, email);
+
+  const themeColor = () =>
+    page.evaluate(() => document.querySelector('meta[name="theme-color"]')?.getAttribute("content"));
+  await expect.poll(themeColor).toBe("#f4f4f6");
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
+
+  const manifest = await page.evaluate(async () => {
+    const response = await fetch("/manifest.webmanifest");
+    return response.json();
+  });
+  expect(manifest.background_color).toBe("#f4f4f6");
+  expect(manifest.theme_color).toBe("#101218");
+
+  await page.getByRole("button", { name: "Ajustes" }).click();
+  const themeToggle = page.getByRole("button", { name: "Tema escuro" });
+  await themeToggle.click();
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
+  await expect.poll(themeColor).toBe("#000000");
+
+  await themeToggle.click();
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
+  await expect.poll(themeColor).toBe("#f4f4f6");
+
+  await themeToggle.click();
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
+  await expect.poll(themeColor).toBe("#000000");
+
+  async function assertPolishQuality() {
+    const metrics = await page.evaluate(() => {
+      const overflow = document.documentElement.scrollWidth - window.innerWidth;
+      const smallTexts = [];
+      for (const el of document.querySelectorAll("body *")) {
+        if (el.closest(".sr-only") || el.classList.contains("sr-only")) continue;
+        const rect = el.getBoundingClientRect();
+        if (rect.width === 0 || rect.height === 0) continue;
+        const hasDirectText = Array.from(el.childNodes).some(
+          (node) => node.nodeType === Node.TEXT_NODE && node.textContent.trim().length > 0,
+        );
+        if (!hasDirectText) continue;
+        const fontSize = parseFloat(getComputedStyle(el).fontSize);
+        if (fontSize < 11.9) {
+          smallTexts.push({ tag: el.tagName, text: el.textContent.trim().slice(0, 30), fontSize });
+        }
+      }
+      const smallControls = [];
+      for (const el of document.querySelectorAll("button, summary, input, select")) {
+        const rect = el.getBoundingClientRect();
+        if (rect.width === 0 || rect.height === 0) continue;
+        if (rect.height < 43.5) {
+          smallControls.push({
+            tag: el.tagName,
+            text: (el.getAttribute("aria-label") || el.textContent || "").trim().slice(0, 30),
+            height: rect.height,
+          });
+        }
+      }
+      const smallInputs = [];
+      for (const el of document.querySelectorAll("input, select")) {
+        const rect = el.getBoundingClientRect();
+        if (rect.width === 0 || rect.height === 0) continue;
+        const style = getComputedStyle(el);
+        if (style.opacity === "0") continue;
+        const fontSize = parseFloat(style.fontSize);
+        if (fontSize < 16) {
+          smallInputs.push({ tag: el.tagName, name: el.id || el.name || el.type, fontSize });
+        }
+      }
+      return { overflow, smallTexts, smallControls, smallInputs };
+    });
+    expect(metrics.overflow).toBeLessThanOrEqual(0);
+    expect(metrics.smallTexts).toEqual([]);
+    expect(metrics.smallControls).toEqual([]);
+    expect(metrics.smallInputs).toEqual([]);
+    await expect(page.locator("[style]")).toHaveCount(0);
+  }
+
+  for (const viewport of [
+    { width: 390, height: 844 },
+    { width: 1280, height: 800 },
+  ]) {
+    await page.setViewportSize(viewport);
+
+    await page.getByRole("button", { name: "Início" }).click();
+    await expect(page.getByRole("heading", { name: "Por categoria" })).toBeVisible();
+    await assertPolishQuality();
+
+    await page.getByRole("button", { name: "Histórico", exact: true }).click();
+    await expect(page.getByRole("heading", { name: "Evolução no período" })).toBeVisible();
+    const drawerToggle = page.getByRole("button", { name: /^Filtros/ });
+    if ((await drawerToggle.getAttribute("aria-expanded")) === "false") {
+      await drawerToggle.click();
+    }
+    await assertPolishQuality();
+
+    await page.getByRole("button", { name: "Ajustes" }).click();
+    await expect(page.getByRole("heading", { name: "Categorias pessoais" })).toBeVisible();
+    const about = page.locator("details.settings-about");
+    if ((await about.getAttribute("open")) === null) {
+      await about.locator("summary").click();
+    }
+    await assertPolishQuality();
+  }
+
+  // Verify keyboard :focus-visible rings on summary, SVG bar/point g[role="button"], and expense row
+  const aboutSummary = page.locator("details.settings-about summary");
+  await aboutSummary.focus();
+  await page.keyboard.press("Tab");
+  await page.keyboard.press("Shift+Tab");
+  const summaryFocus = await aboutSummary.evaluate((el) => ({
+    matches: el.matches(":focus-visible"),
+    outlineWidth: getComputedStyle(el).outlineWidth,
+    outlineStyle: getComputedStyle(el).outlineStyle,
+  }));
+  expect(summaryFocus).toEqual({ matches: true, outlineWidth: "3px", outlineStyle: "solid" });
+
+  await page.getByRole("button", { name: "Início" }).click();
+  await page.getByRole("button", { name: "Alternar para gráfico de barras" }).click();
+  const firstBar = page.locator(".bar-column").first();
+  await firstBar.focus();
+  await page.keyboard.press("Tab");
+  await page.keyboard.press("Shift+Tab");
+  const barFocus = await firstBar.evaluate((el) => ({
+    matches: el.matches(":focus-visible"),
+    outlineWidth: getComputedStyle(el).outlineWidth,
+    outlineStyle: getComputedStyle(el).outlineStyle,
+  }));
+  expect(barFocus).toEqual({ matches: true, outlineWidth: "3px", outlineStyle: "solid" });
+
+  await page.getByRole("button", { name: "Histórico", exact: true }).click();
+  const firstPoint = page.locator(".evolution-point").first();
+  await firstPoint.focus();
+  await page.keyboard.press("Tab");
+  await page.keyboard.press("Shift+Tab");
+  const pointFocus = await firstPoint.evaluate((el) => ({
+    matches: el.matches(":focus-visible"),
+    outlineWidth: getComputedStyle(el).outlineWidth,
+    outlineStyle: getComputedStyle(el).outlineStyle,
+  }));
+  expect(pointFocus).toEqual({ matches: true, outlineWidth: "3px", outlineStyle: "solid" });
+
+  const firstToggle = page.locator(".expense-toggle").first();
+  await firstToggle.focus();
+  await page.keyboard.press("Tab");
+  await page.keyboard.press("Shift+Tab");
+  const rowFocus = await page.locator(".expense-row").first().evaluate((el) => ({
+    outlineWidth: getComputedStyle(el).outlineWidth,
+    outlineStyle: getComputedStyle(el).outlineStyle,
+  }));
+  expect(rowFocus).toEqual({ outlineWidth: "3px", outlineStyle: "solid" });
+
+  expect(consoleErrors).toEqual([]);
+  expect(pageErrors).toEqual([]);
+});

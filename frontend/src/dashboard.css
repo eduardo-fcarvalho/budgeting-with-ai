@@ -373,6 +373,7 @@
   inline-size: 100%;
   block-size: auto;
   display: block;
+  overflow: visible;
 }
 
 .chart-axis {
@@ -382,7 +383,15 @@
 
 .bar-column {
   cursor: pointer;
+}
+
+.bar-column:focus:not(:focus-visible) {
   outline: none;
+}
+
+.bar-column:focus-visible {
+  outline: 3px solid var(--focus);
+  outline-offset: 2px;
 }
 
 .bar-hit {
@@ -405,7 +414,7 @@
 
 .bar-column:focus-visible .bar-rect {
   stroke: var(--focus);
-  stroke-width: 2.5;
+  stroke-width: 3;
 }
 
 .bar-amount-label {
@@ -528,6 +537,7 @@
   inline-size: 100%;
   block-size: auto;
   display: block;
+  overflow: visible;
 }
 
 .evolution-grid {
@@ -556,7 +566,15 @@
 
 .evolution-point {
   cursor: pointer;
+}
+
+.evolution-point:focus:not(:focus-visible) {
   outline: none;
+}
+
+.evolution-point:focus-visible {
+  outline: 3px solid var(--focus);
+  outline-offset: 2px;
 }
 
 .evolution-point-hit {
@@ -638,7 +656,9 @@ button.evolution-legend-chip:hover {
 .filter-chip {
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: 0.4rem;
+  min-inline-size: 44px;
   min-height: 44px;
   max-inline-size: 100%;
   padding: 0.5rem 0.875rem;
