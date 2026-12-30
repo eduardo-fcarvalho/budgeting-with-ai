@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from "react";
 import { HttpError, message } from "./api";
-import { CategoryDot } from "./Breakdown";
+import { CategoryIcon, resolveCategoryIcon } from "./categoryIcons";
 import {
   cents,
   detectPaymentMethod,
@@ -153,6 +153,9 @@ export function ExpenseEditor({
   const [error, setError] = useState("");
   const [attempt, setAttempt] = useState(0);
   const [saving, setSaving] = useState(false);
+  const [newCategoryName, setNewCategoryName] = useState("");
+  const [creatingCategory, setCreatingCategory] = useState(false);
+  const [categoryCreateError, setCategoryCreateError] = useState("");
   const modal = useRef<HTMLDialogElement>(null);
   const confirmation = useRef<HTMLDialogElement>(null);
   const confirmationTitle = useRef<HTMLHeadingElement>(null);
@@ -206,6 +209,9 @@ export function ExpenseEditor({
   ];
   const categories = diary.data?.categories ?? [];
   const selectedCategory = categories.includes(cleanCategory) ? cleanCategory : "";
+  const quickCategories = selectedCategory
+    ? [selectedCategory, ...categories.filter((name) => name !== selectedCategory)].slice(0, 4)
+    : categories.slice(0, 4);
   const missingDraftPayment = draftReady && !paymentMethod;
   const missingDraftCategory = draftReady && categories.length > 0 && !selectedCategory;
   const fields = {
@@ -311,7 +317,7 @@ export function ExpenseEditor({
 
   useLayoutEffect(() => {
     if (!attempt) return;
-    (summary.current ?? modal.current?.querySelector<HTMLElement>("[aria-invalid=true]"))?.focus();
+    (summary.current ?? modal.current?.querySelector<HTMLElement>("[aria-invalid=true], [data-invalid=true]"))?.focus();
   }, [attempt]);
 
   useLayoutEffect(() => {
@@ -396,6 +402,26 @@ export function ExpenseEditor({
     } else {
       setDraftToReview(null);
       show("manual");
+    }
+  }
+
+  async function createInlineCategory() {
+    if (creatingCategory || saving || diary.busy || !diary.online) return;
+    const trimmed = newCategoryName.trim();
+    if (!trimmed) {
+      setCategoryCreateError("Informe o nome da categoria pessoal.");
+      return;
+    }
+    setCategoryCreateError("");
+    setCreatingCategory(true);
+    try {
+      const created = await diary.createCategory(trimmed);
+      setCategory(created.name);
+      setNewCategoryName("");
+    } catch (err) {
+      setCategoryCreateError(message(err));
+    } finally {
+      setCreatingCategory(false);
     }
   }
 
@@ -578,7 +604,7 @@ export function ExpenseEditor({
               className="editor-payment-methods"
               role="group"
               aria-labelledby="editor-payment-method-label"
-              aria-invalid={invalid("payment-method")}
+              data-invalid={invalid("payment-method") ? "true" : undefined}
               aria-describedby={
                 invalid("payment-method")
                   ? "editor-payment-method-error"
@@ -629,6 +655,18 @@ export function ExpenseEditor({
                     : "editor-installments-hint"
                 }
               />
+              <div className="editor-installment-presets" role="group" aria-label="Parcelas rápidas">
+                {[2, 3, 6, 12].map((n) => (
+                  <button
+                    key={n}
+                    type="button"
+                    aria-pressed={installmentCount === n}
+                    onClick={() => setInstallments(String(n))}
+                  >
+                    {n}x
+                  </button>
+                ))}
+              </div>
               {hint("installments")}
               {preview && (
                 <p className="editor-installment-preview" role="status">
@@ -682,20 +720,58 @@ export function ExpenseEditor({
           )}
           {categories.length > 0 ? (
             <div className="editor-categories" role="group" aria-label="Categorias pessoais">
-              {categories.map((name) => (
+              {quickCategories.map((name) => (
                 <button
                   key={name}
                   type="button"
                   aria-pressed={selectedCategory === name}
                   onClick={() => setCategory(name)}
                 >
-                  <CategoryDot category={name} /> {name}
+                  <CategoryIcon icon={resolveCategoryIcon(name, diary.data?.categoryIcons)} size={16} />
+                  <span>{name}</span>
                 </button>
               ))}
             </div>
           ) : (
             <div className="editor-empty-categories" id="editor-empty-categories">
               <p>Cadastre uma categoria pessoal antes de registrar gastos.</p>
+              <div className="editor-inline-category">
+                <label htmlFor="editor-new-category">Nova categoria pessoal</label>
+                <div className="editor-inline-category-row">
+                  <input
+                    id="editor-new-category"
+                    type="text"
+                    maxLength={80}
+                    value={newCategoryName}
+                    disabled={creatingCategory || saving || diary.busy || !diary.online}
+                    aria-invalid={Boolean(categoryCreateError)}
+                    aria-describedby={categoryCreateError ? "editor-new-category-error" : undefined}
+                    onChange={(event) => {
+                      setNewCategoryName(event.target.value);
+                      if (categoryCreateError) setCategoryCreateError("");
+                    }}
+                    onKeyDown={(event) => {
+                      if (event.key === "Enter") {
+                        event.preventDefault();
+                        void createInlineCategory();
+                      }
+                    }}
+                  />
+                  <button
+                    type="button"
+                    className="primary"
+                    disabled={creatingCategory || saving || diary.busy || !diary.online}
+                    onClick={() => void createInlineCategory()}
+                  >
+                    {creatingCategory ? "Criando…" : "Criar categoria"}
+                  </button>
+                </div>
+                {categoryCreateError && (
+                  <p className="editor-field-error" id="editor-new-category-error" role="alert">
+                    {categoryCreateError}
+                  </p>
+                )}
+              </div>
               {onManageCategories && (
                 <button type="button" className="secondary" onClick={onManageCategories}>
                   Gerenciar categorias

@@ -1,11 +1,10 @@
-import { Fragment, type ReactNode } from "react";
+import { type ReactNode } from "react";
 import { Icon } from "./Icon";
 import "./shell.css";
 
 const destinations = [
   { id: "home", label: "Início", icon: "home" },
   { id: "history", label: "Histórico", icon: "history" },
-  { id: "analytics", label: "Análises", icon: "chart" },
   { id: "settings", label: "Ajustes", icon: "settings" },
 ] as const;
 
@@ -27,6 +26,7 @@ export function AppShell({
   onInstall,
   online,
   busy,
+  voiceDisabled = false,
   children,
 }: {
   screen: Screen;
@@ -35,21 +35,10 @@ export function AppShell({
   onInstall?: () => void;
   online: boolean;
   busy: boolean;
+  voiceDisabled?: boolean;
   children: ReactNode;
 }) {
-  const create = (placement: "mobile" | "desktop") => (
-    <button
-      type="button"
-      className={`shell-new shell-new-${placement}`}
-      aria-label="Novo gasto"
-      aria-haspopup="dialog"
-      disabled={!online || busy}
-      onClick={onNew}
-    >
-      <span className="shell-new-icon"><Icon name="plus" /></span>
-      <span>{placement === "mobile" ? "Novo" : "Novo gasto"}</span>
-    </button>
-  );
+  const showStatus = busy || !online;
 
   return (
     <div className="app-shell">
@@ -65,35 +54,65 @@ export function AppShell({
       </a>
       <header className="shell-header">
         <div className="shell-mobile-brand"><Brand /></div>
-        <span className="shell-status" role="status">
-          <Icon name={busy ? "refresh" : online ? "wifi" : "offline"} size={16} />
-          {busy ? "Atualizando…" : online ? "Online" : "Offline"}
-        </span>
+        {showStatus && (
+          <span
+            className="shell-status"
+            role="status"
+            data-state={busy ? "busy" : "offline"}
+          >
+            <Icon name={busy ? "refresh" : "offline"} size={16} />
+            {busy ? "Atualizando…" : "Offline"}
+          </span>
+        )}
       </header>
       <nav className="shell-nav" aria-label="Navegação principal">
         <div className="shell-desktop-brand"><Brand /></div>
-        {destinations.map(({ id, label, icon }) => (
-          <Fragment key={id}>
-            {id === "analytics" && create("mobile")}
+        <div className="shell-tabs">
+          {destinations.map(({ id, label, icon }) => (
             <button
+              key={id}
               type="button"
               className="shell-link"
               aria-current={screen === id ? "page" : undefined}
               onClick={() => onNavigate(id)}
             >
-              <span className="shell-link-icon"><Icon name={icon} /></span>
+              <span className="shell-link-icon"><Icon name={icon} size={20} /></span>
               <span>{label}</span>
             </button>
-          </Fragment>
-        ))}
-        {create("desktop")}
+          ))}
+        </div>
+        <button
+          type="button"
+          className="shell-new shell-new-mobile"
+          aria-label="Novo gasto"
+          aria-haspopup="dialog"
+          data-capture-mode={voiceDisabled ? "manual" : "voice"}
+          disabled={!online || busy}
+          onClick={onNew}
+        >
+          <Icon name={voiceDisabled ? "keyboard" : "mic"} size={24} />
+        </button>
+        <button
+          type="button"
+          className="shell-new shell-new-desktop"
+          aria-label="Novo gasto"
+          aria-haspopup="dialog"
+          data-capture-mode={voiceDisabled ? "manual" : "voice"}
+          disabled={!online || busy}
+          onClick={onNew}
+        >
+          <span className="shell-new-icon">
+            <Icon name={voiceDisabled ? "keyboard" : "mic"} size={20} />
+          </span>
+          <span>Novo gasto</span>
+        </button>
         {onInstall && (
           <button
             type="button"
             className="shell-install-desktop"
             onClick={onInstall}
           >
-            <span className="shell-link-icon"><Icon name="download" /></span>
+            <span className="shell-link-icon"><Icon name="download" size={20} /></span>
             <span>Adicionar à tela inicial</span>
           </button>
         )}

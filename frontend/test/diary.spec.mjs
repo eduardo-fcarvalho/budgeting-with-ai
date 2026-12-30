@@ -5,7 +5,62 @@ import { extname } from "node:path";
 
 const profiles = new Map();
 const accountCategories = new Map();
+const accountCategoryIcons = new Map();
 const readFailures = new Map();
+
+const MOCK_CATEGORY_ICONS = new Set([
+  "utensils", "coffee", "cart", "car", "bus", "fuel", "home", "bolt",
+  "wifi", "heart", "pill", "dumbbell", "bag", "shirt", "film", "music",
+  "gamepad", "book", "graduation", "plane", "paw", "gift", "baby",
+  "wrench", "phone", "laptop", "briefcase", "bank", "receipt", "tag",
+]);
+
+function mockFallbackIcon(name) {
+  const normalized = String(name ?? "")
+    .trim()
+    .normalize("NFD")
+    .replace(/\p{M}+/gu, "")
+    .toLowerCase();
+  const rules = [
+    ["coffee", ["cafe", "padaria", "cafeteria"]],
+    ["cart", ["mercado", "supermercado", "feira"]],
+    ["utensils", ["restaurante", "alimentacao", "comida", "almoco"]],
+    ["fuel", ["combustivel", "gasolina"]],
+    ["bus", ["onibus", "metro"]],
+    ["car", ["transporte", "uber", "carro"]],
+    ["pill", ["farmacia", "remedio"]],
+    ["dumbbell", ["academia", "esporte"]],
+    ["heart", ["saude", "medico"]],
+    ["wifi", ["internet", "wifi"]],
+    ["bolt", ["energia", "luz"]],
+    ["home", ["casa", "moradia", "decoracao"]],
+    ["shirt", ["roupa", "calcado"]],
+    ["paw", ["pet", "cachorro", "gato"]],
+    ["baby", ["filho", "bebe"]],
+    ["graduation", ["educacao", "curso"]],
+    ["book", ["livro", "leitura"]],
+    ["plane", ["viagem", "hotel"]],
+    ["gamepad", ["jogo", "game"]],
+    ["music", ["musica", "spotify"]],
+    ["film", ["lazer", "cinema"]],
+    ["gift", ["presente", "festa"]],
+    ["wrench", ["manutencao", "oficina"]],
+    ["phone", ["celular", "telefone"]],
+    ["laptop", ["tecnologia", "software"]],
+    ["briefcase", ["trabalho", "escritorio"]],
+    ["bank", ["financa", "banco"]],
+    ["bag", ["compra", "loja"]],
+    ["receipt", ["conta", "boleto"]],
+  ];
+  for (const [icon, keywords] of rules) {
+    if (keywords.some((keyword) => normalized.includes(keyword))) return icon;
+  }
+  return "tag";
+}
+
+function resolveMockIcon(owner, name) {
+  return accountCategoryIcons.get(owner)?.get(name) ?? mockFallbackIcon(name);
+}
 const validInvites = new Set();
 const loginPassword = "somente-teste";
 const authRateLimitHeaders = {
@@ -114,19 +169,50 @@ test.beforeAll(async () => {
       }
       if (path === "/api/expenses" && req.method === "GET")
         return send([...rows.values()]);
-      if (path === "/api/categories" && req.method === "GET")
-        return send([...categories].sort((a, b) => a.localeCompare(b, "pt-BR")));
+      if (path === "/api/categories" && req.method === "GET") {
+        return send(
+          [...categories]
+            .sort((a, b) => a.localeCompare(b, "pt-BR"))
+            .map((name) => ({ name, icon: resolveMockIcon(account, name) })),
+        );
+      }
       if (path === "/api/categories" && req.method === "POST") {
         const parsed = body ? JSON.parse(body) : {};
         const name = typeof parsed?.name === "string" ? parsed.name.trim() : "";
         if (!name || name.length > 80) return send({}, 400);
+        let icon;
+        if (parsed?.icon !== undefined && parsed?.icon !== null && parsed?.icon !== "") {
+          const candidate = typeof parsed.icon === "string" ? parsed.icon.trim().toLowerCase() : "";
+          if (!MOCK_CATEGORY_ICONS.has(candidate)) {
+            res.setHeader("X-Budgeting-Error", "invalid-category-icon");
+            return send({}, 400);
+          }
+          icon = candidate;
+        } else {
+          icon = mockFallbackIcon(name);
+        }
         const normalized = name.toLocaleLowerCase("pt-BR");
         if ([...categories].some((existing) => existing.toLocaleLowerCase("pt-BR") === normalized)) {
           res.setHeader("X-Budgeting-Error", "category-already-exists");
           return send({}, 409);
         }
         categories.add(name);
-        return send({ name }, 201);
+        if (!accountCategoryIcons.has(account)) accountCategoryIcons.set(account, new Map());
+        accountCategoryIcons.get(account).set(name, icon);
+        return send({ name, icon }, 201);
+      }
+      if (path.startsWith("/api/categories/") && req.method === "PUT") {
+        const name = decodeURIComponent(path.slice("/api/categories/".length));
+        if (!categories.has(name)) return send({}, 404);
+        const parsed = body ? JSON.parse(body) : {};
+        const candidate = typeof parsed?.icon === "string" ? parsed.icon.trim().toLowerCase() : "";
+        if (!MOCK_CATEGORY_ICONS.has(candidate)) {
+          res.setHeader("X-Budgeting-Error", "invalid-category-icon");
+          return send({}, 400);
+        }
+        if (!accountCategoryIcons.has(account)) accountCategoryIcons.set(account, new Map());
+        accountCategoryIcons.get(account).set(name, candidate);
+        return send({ name, icon: candidate }, 200);
       }
       if (path.startsWith("/api/categories/") && req.method === "DELETE") {
         const name = decodeURIComponent(path.slice("/api/categories/".length));
@@ -136,6 +222,7 @@ test.beforeAll(async () => {
           return send({}, 409);
         }
         categories.delete(name);
+        accountCategoryIcons.get(account)?.delete(name);
         res.writeHead(204, { "Cache-Control": "no-store" });
         return res.end();
       }
@@ -319,6 +406,7 @@ test.afterEach(() => {
   voiceEnabled = true;
   readFailures.clear();
   validInvites.clear();
+  accountCategoryIcons.clear();
   lastInviteRedeem = null;
 });
 test.afterAll(async () => {
@@ -395,7 +483,7 @@ test("limite de login informa o excesso e permite tentar entrar novamente", asyn
   await expect(notice).toBeVisible();
   await page.unroute(endpoint);
   await page.getByRole("button", { name: "Entrar no Ecoa" }).click();
-  await expect(page.getByRole("heading", { name: "Início" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Meus gastos" })).toHaveClass("sr-only");
   await expect(page.locator(".brand:visible")).toHaveText("Ecoa");
   await expect(notice).toHaveCount(0);
 });
@@ -421,7 +509,6 @@ for (const [endpoint, status] of [["session", 503], ["expenses", 503], ["categor
     await expect(notice).toBeVisible();
     await expect(lastSync).toHaveText(previouslySyncedAt);
     await expect(add).toBeDisabled();
-    await expect(page.getByRole("button", { name: "Registrar por voz" })).toBeDisabled();
     await expect(page.getByRole("button", { name: "Editar" })).toHaveCount(0);
     await expect(page.getByRole("button", { name: "Excluir" })).toHaveCount(0);
 
@@ -468,7 +555,8 @@ for (const status of [503, 429]) {
     const logout = page.waitForResponse((response) =>
       response.url() === url + "/api/logout" && response.request().method() === "POST",
     );
-    await page.getByRole("button", { name: "Sair" }).click();
+    await page.getByRole("button", { name: "Sair", exact: true }).click();
+    await page.getByRole("button", { name: "Sim, sair" }).click();
     expect((await logout).ok()).toBe(true);
     await expect(page.getByRole("heading", { name: "Entrar" })).toBeVisible();
     const history = await page.request.get(url + "/api/expenses", { headers: { "X-Account-ID": email } });
@@ -486,7 +574,8 @@ test("token rejeitado mantém a saída pendente durante o limite de sessão", as
   await page.getByRole("button", { name: "Ajustes" }).click();
   readFailures.set("/api/session", 429);
   const rejected = page.waitForResponse((response) => response.url() === logoutUrl);
-  await page.getByRole("button", { name: "Sair" }).click();
+  await page.getByRole("button", { name: "Sair", exact: true }).click();
+  await page.getByRole("button", { name: "Sim, sair" }).click();
   expect((await rejected).status()).toBe(403);
   await expect(page.getByRole("heading", { name: "Entrar" })).toBeVisible();
   await expect(page.getByText("Muitas solicitações. Aguarde e tente novamente.")).toBeVisible();
@@ -557,6 +646,7 @@ for (const status of [401, 409]) {
       readFailures.set("/api/session", null);
       return route.continue();
     });
+    await page.getByRole("button", { name: expense.description }).click();
     await page.getByRole("button", { name: "Excluir", exact: true }).click();
     const rejection = page.waitForResponse(response =>
       response.request().method() === "DELETE" && response.status() === status,
@@ -581,6 +671,7 @@ test("rejeição de acesso oculta a cópia quando a revalidação retorna 429", 
   const { saved, expense } = await synchronizedDiary(page);
   readFailures.set("/api/session", 429);
   await page.route(`${url}/api/expenses/${expense.id}`, (route) => route.fulfill({ status: 403 }));
+  await page.getByRole("button", { name: expense.description }).click();
   await page.getByRole("button", { name: "Excluir", exact: true }).click();
   await page.getByRole("button", { name: "Sim, excluir" }).click();
   await expect(page.getByText("Muitas solicitações. Aguarde e tente novamente.")).toBeVisible();
@@ -599,6 +690,7 @@ test("rejeição de acesso na leitura após exclusão revoga o histórico", asyn
     account = null;
     await route.fulfill({ response });
   });
+  await page.getByRole("button", { name: expense.description }).click();
   await page.getByRole("button", { name: "Excluir", exact: true }).click();
   await page.getByRole("button", { name: "Sim, excluir" }).click();
   await expect(page.getByRole("heading", { name: "Entrar" })).toBeVisible();
@@ -633,6 +725,7 @@ for (const operation of ["criação", "edição", "exclusão"]) {
     await page.clock.setFixedTime(new Date(2026, 2, 15, 13));
     try {
       if (operation === "exclusão") {
+        await page.getByRole("button", { name: expense.description }).click();
         await page.getByRole("button", { name: "Excluir", exact: true }).click();
         await page.getByRole("button", { name: "Sim, excluir" }).click();
         await expect(page.getByText("Gasto excluído.", { exact: true })).toBeVisible();
@@ -642,6 +735,7 @@ for (const operation of ["criação", "edição", "exclusão"]) {
           await page.getByRole("button", { name: "Novo gasto" }).click();
           await page.getByRole("button", { name: "Preencher manualmente" }).click();
         } else {
+          await page.getByRole("button", { name: expense.description }).click();
           await page.getByRole("button", { name: "Editar", exact: true }).click();
         }
         const editor = page.getByRole("dialog");
@@ -759,9 +853,11 @@ test("consulta offline e logout eliminam o histórico em todas as abas", async (
   const add = page.getByRole("button", { name: "Novo gasto" });
   await expect(add).toBeEnabled();
   const bounds = await add.boundingBox();
-  expect(bounds.x + bounds.width / 2).toBeCloseTo(page.viewportSize().width / 2, 0);
+  expect(bounds.width).toBeGreaterThanOrEqual(56);
+  expect(bounds.height).toBeGreaterThanOrEqual(56);
+  expect(bounds.x + bounds.width).toBeLessThanOrEqual(page.viewportSize().width);
   await add.click();
-  await page.getByRole("dialog", { name: "Novo gasto" })
+  await page.getByRole("dialog", { name: "Registro por voz" })
     .getByRole("button", { name: "Preencher manualmente" }).click();
   await expect(page.getByLabel("Valor (R$)", { exact: true })).toBeFocused();
   await page.getByLabel("Descrição").fill("Almoço de teste");
@@ -772,6 +868,7 @@ test("consulta offline e logout eliminam o histórico em todas as abas", async (
   await expect(
     page.getByRole("heading", { name: "Almoço de teste" }),
   ).toBeVisible();
+  await page.getByRole("button", { name: "Almoço de teste" }).click();
   await page.getByRole("button", { name: "Editar", exact: true }).click();
   await page.getByLabel("Valor (R$)", { exact: true }).fill("43,90");
   await page.getByRole("button", { name: "Salvar alterações" }).click();
@@ -793,7 +890,6 @@ test("consulta offline e logout eliminam o histórico em todas as abas", async (
     page.getByRole("heading", { name: "Almoço de teste" }),
   ).toBeVisible();
   await expect(page.getByRole("button", { name: "Novo gasto" })).toBeDisabled();
-  await expect(page.getByRole("button", { name: "Registrar por voz" })).toBeDisabled();
   await expect(page.getByRole("button", { name: "Editar" })).toHaveCount(0);
   const cachedPaths = await page.evaluate(async () => {
     const entries = await Promise.all((await caches.keys()).map(async (key) =>
@@ -803,7 +899,8 @@ test("consulta offline e logout eliminam o histórico em todas as abas", async (
   });
   expect(cachedPaths.some((path) => path.startsWith("/api/"))).toBe(false);
   await page.getByRole("button", { name: "Ajustes" }).click();
-  await page.getByRole("button", { name: "Sair" }).click();
+  await page.getByRole("button", { name: "Sair", exact: true }).click();
+  await page.getByRole("button", { name: "Sim, sair" }).click();
   await expect(page.getByLabel("E-mail")).toBeVisible();
   await expect(second.getByLabel("E-mail")).toBeVisible();
   await context.setOffline(false);
@@ -841,7 +938,8 @@ test("sair revoga a sessão mesmo quando a cópia offline não pode ser apagada"
   await expect.poll(() => cachedHistoryCounts(page)).toEqual({ snapshots: 1, expenses: 1 });
 
   await page.getByRole("button", { name: "Ajustes" }).click();
-  await page.getByRole("button", { name: "Sair" }).click();
+  await page.getByRole("button", { name: "Sair", exact: true }).click();
+  await page.getByRole("button", { name: "Sim, sair" }).click();
   await expect(page.getByRole("status")).toHaveText("Falha simulada na limpeza.");
   const historyStatus = () => page.evaluate(async (user) => {
     const response = await fetch("/api/expenses", {
@@ -857,7 +955,7 @@ test("sair revoga a sessão mesmo quando a cópia offline não pode ser apagada"
   await expect(page.getByRole("status")).toHaveText("Falha simulada na limpeza.");
   await expect(saved).toHaveCount(0);
   await login(page, "nova-conta@example.test");
-  await expect(page.getByRole("status")).toHaveText("Reconecte e sincronize a saída antes de entrar.");
+  await expect(page.getByRole("alert")).toHaveText("Reconecte e sincronize a saída antes de entrar.");
   expect(await historyStatus()).toBe(401);
 
   await page.evaluate(() => { window.allowHistoryDelete = true; });
@@ -908,7 +1006,8 @@ test("voz abre rascunho editável e descartar mantém o histórico intacto", asy
   let requests = 0;
   page.on("request", (request) => { if (request.url() === url + "/api/drafts") requests++; });
   await page.getByRole("button", { name: "Novo gasto" }).click();
-  await page.getByRole("dialog").getByRole("button", { name: "Registrar por voz" }).click();
+  await expect(page.getByRole("dialog", { name: "Registro por voz" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Gravar gasto" })).toBeFocused();
   await page.getByRole("button", { name: "Gravar gasto" }).click();
   const stop = page.getByRole("button", { name: "Parar e interpretar" });
   await expect(stop).toBeEnabled();
@@ -1032,7 +1131,7 @@ test("totais por categoria acompanham o período e filtram o histórico", async 
   await expect(groceries).toHaveCount(0);
   await expect(food).toContainText("70,00");
   await expect(transport).toContainText("12,5%");
-  await expect(categories.getByRole("button")).toHaveCount(2);
+  await expect(categories.locator(".legend").getByRole("button")).toHaveCount(2);
 
   await page.getByRole("button", { name: "Diário", exact: true }).click();
   await expect(lunch).toBeVisible();
@@ -1097,7 +1196,7 @@ test("tema segue o sistema e lembra a escolha no diário e no login", async ({
   await expect(toggle).toHaveAttribute("aria-pressed", "false");
   await toggle.click();
   await login(page, "tema@example.test");
-  await expect(page.getByRole("heading", { name: "Início" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Meus gastos" })).toHaveClass("sr-only");
   await page.getByRole("button", { name: "Ajustes" }).click();
   await expect(toggle).toHaveAttribute("aria-pressed", "true");
   await expect(root).toHaveCSS("color-scheme", "dark");
@@ -1106,6 +1205,7 @@ test("tema segue o sistema e lembra a escolha no diário e no login", async ({
   await expect(page.getByRole("heading", { name: "Ajustes" })).toBeVisible();
   await expect(toggle).toHaveAttribute("aria-pressed", "true");
   await page.getByRole("button", { name: "Sair", exact: true }).click();
+  await page.getByRole("button", { name: "Sim, sair" }).click();
   await expect(page.getByLabel("E-mail")).toBeVisible();
   await expect(toggle).toHaveAttribute("aria-pressed", "true");
   await toggle.click();
@@ -1165,44 +1265,51 @@ test("navegação responsiva, foco do editor e movimento reduzido", async ({ pag
   const nav = page.getByRole("navigation", { name: "Navegação principal" });
   const add = nav.getByRole("button", { name: "Novo gasto" });
   await expect(add).toBeEnabled();
-  await expect(page.locator(".category-donut")).toHaveCount(0);
-  await expect(page.locator(".bar-value")).toHaveCount(6);
+  await expect(page.locator(".category-donut-svg")).toHaveCount(1);
+  await expect(page.locator(".legend-other-toggle")).toContainText("Outras (1 categoria)");
+  await expect(nav.getByRole("button", { name: "Análises" })).toHaveCount(0);
+  await expect(nav.locator(".shell-link")).toHaveCount(3);
   for (const width of [320, 375, 390, 430, 768, 1024, 1440]) {
     await page.setViewportSize({ width, height: 852 });
     const bounds = await add.boundingBox();
-    expect(bounds.width).toBeGreaterThanOrEqual(44);
-    expect(bounds.height).toBeGreaterThanOrEqual(44);
-    if (width < 1024) expect(bounds.x + bounds.width / 2).toBeCloseTo(width / 2, 0);
+    if (width < 1024) {
+      expect(bounds.width).toBeGreaterThanOrEqual(56);
+      expect(bounds.height).toBeGreaterThanOrEqual(56);
+      expect(bounds.x + bounds.width).toBeLessThanOrEqual(width);
+    } else {
+      expect(bounds.width).toBeGreaterThanOrEqual(44);
+      expect(bounds.height).toBeGreaterThanOrEqual(44);
+    }
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
   }
   await page.setViewportSize({ width: 390, height: 852 });
-  await nav.getByRole("button", { name: "Análises" }).click();
-  await expect(nav.getByRole("button", { name: "Análises" })).toHaveAttribute("aria-current", "page");
+  await page.locator(".legend-other-toggle").click();
+  const marketCategory = page.getByRole("button", { name: /Filtrar gastos recentes por Mercado/ });
+  await marketCategory.focus();
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("button", { name: "Limpar filtro" })).toBeVisible();
+  await page.getByRole("button", { name: "Ver histórico" }).click();
+  await expect(page).toHaveURL(/#historico$/);
+  await expect(nav.getByRole("button", { name: "Histórico" })).toHaveAttribute("aria-current", "page");
   await expect(page.getByRole("main")).toBeFocused();
-  await expect(page).toHaveURL(/#analises$/);
   const duration = await page.locator(".screen-content").evaluate((element) =>
     parseFloat(getComputedStyle(element).animationDuration)
   );
   expect(duration).toBeLessThan(0.001);
-  const marketCategory = page.getByRole("button", { name: /Ver gastos de Mercado no histórico/ });
-  await marketCategory.focus();
-  await page.keyboard.press("Enter");
-  await expect(page).toHaveURL(/#historico$/);
-  await expect(page.getByRole("main")).toBeFocused();
-  await expect(page.getByRole("button", { name: "Limpar filtro" })).toBeVisible();
+  await expect(page.getByRole("group", { name: "Filtrar por categoria" }).getByRole("button", { name: "Mercado" })).toHaveAttribute("aria-pressed", "true");
   await expect(page.getByRole("heading", { name: "Gasto de Mercado" })).toBeVisible();
   await expect(page.getByRole("heading", { name: "Gasto de Casa" })).toHaveCount(0);
   await nav.getByRole("button", { name: "Início" }).click();
-  await expect(page.getByRole("heading", { name: "Gasto de Casa" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Gasto de Mercado" })).toBeVisible();
   await page.goBack();
-  await expect(page.getByRole("button", { name: "Limpar filtro" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Limpar filtros" })).toBeVisible();
   await page.getByRole("button", { name: "Mês anterior" }).click();
-  await expect(page.getByRole("button", { name: "Limpar filtro" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Limpar filtros" })).toHaveCount(0);
   await page.goBack();
-  await expect(page.getByRole("heading", { name: "Análises" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Meus gastos" })).toHaveClass("sr-only");
 
   await add.click();
-  await page.getByRole("dialog", { name: "Novo gasto" })
+  await page.getByRole("dialog", { name: "Registro por voz" })
     .getByRole("button", { name: "Preencher manualmente" }).click();
   const dialog = page.getByRole("dialog", { name: "Novo gasto" });
   const price = dialog.getByLabel("Valor (R$)", { exact: true });
@@ -1226,6 +1333,7 @@ test("exclusão mantém confirmação e não remove se cancelada", async ({ page
   await page.clock.setFixedTime(new Date(2026, 2, 15, 12));
   await page.goto(url);
   await login(page, email);
+  await page.getByRole("button", { name: expense.description }).click();
   const remove = page.getByRole("button", { name: "Excluir", exact: true });
   await remove.click();
   await expect(page.getByText("Excluir este gasto?")).toBeVisible();
@@ -1250,7 +1358,7 @@ test("limite de voz gera um rascunho que só é salvo ao confirmar", async ({ pa
   page.on("request", (request) => {
     if (request.url() === url + "/api/drafts") requests++;
   });
-  await page.getByRole("button", { name: "Registrar por voz" }).click();
+  await page.getByRole("button", { name: "Novo gasto" }).click();
   await page.getByRole("button", { name: "Gravar gasto" }).click();
   const stop = page.getByRole("button", { name: "Parar e interpretar" });
   await expect(stop).toBeEnabled();
@@ -1277,7 +1385,7 @@ test("protege o preenchimento ao fechar e aceita moeda copiada", async ({ page }
   await login(page, email);
   const add = page.getByRole("button", { name: "Novo gasto" });
   await add.click();
-  await page.getByRole("dialog", { name: "Novo gasto" })
+  await page.getByRole("dialog", { name: "Registro por voz" })
     .getByRole("button", { name: "Preencher manualmente" }).click();
   const editor = page.getByRole("dialog", { name: "Novo gasto" });
   const description = editor.getByLabel("Descrição");
@@ -1303,7 +1411,7 @@ test("protege o preenchimento ao fechar e aceita moeda copiada", async ({ page }
   expect(profiles.get(email).size).toBe(0);
 
   await add.click();
-  await page.getByRole("dialog", { name: "Novo gasto" })
+  await page.getByRole("dialog", { name: "Registro por voz" })
     .getByRole("button", { name: "Preencher manualmente" }).click();
   await expect(price).toHaveValue("");
   await price.fill("R$\u00a01.234,56");
@@ -1328,7 +1436,7 @@ test("o rascunho de voz só substitui o preenchimento se escolhido", async ({ pa
     if (request.url() === url + "/api/drafts") drafts++;
   });
   await page.getByRole("button", { name: "Novo gasto" }).click();
-  await page.getByRole("dialog", { name: "Novo gasto" })
+  await page.getByRole("dialog", { name: "Registro por voz" })
     .getByRole("button", { name: "Preencher manualmente" }).click();
   const price = page.getByLabel("Valor (R$)", { exact: true });
   await price.fill("21,90");
@@ -1419,19 +1527,33 @@ test("busca no histórico ignora acentos e mantém o texto original", async ({ p
   }
   await search.fill("decoracao");
   await expect(page.getByRole("heading", { name: "Encomenda" })).toBeVisible();
-  await expect(page.getByText("Decoração", { exact: true })).toBeVisible();
+  await expect(page.locator(".expense-item").getByText("Decoração", { exact: true })).toBeVisible();
 });
 
-test("o primeiro gasto pode ser preenchido direto no Início", async ({ page }) => {
+test("o Início oculta o título visualmente, remove o card de voz e abre o gravador em um toque", async ({ page }) => {
   account = null;
   const email = "primeiro-gasto@example.test";
   accountCategories.set(email, new Set(["Casa"]));
   await page.clock.setFixedTime(new Date(2026, 2, 15, 12));
   await page.goto(url);
   await login(page, email);
-  const manual = page.getByRole("main").getByRole("button", { name: "Preencher manualmente" });
-  await expect(manual).toBeEnabled();
+  await expect(page.locator(".voice-card")).toHaveCount(0);
+  const homeHeading = page.getByRole("heading", { level: 1, name: "Meus gastos" });
+  await expect(homeHeading).toHaveClass("sr-only");
+
+  const add = page.getByRole("button", { name: "Novo gasto" });
+  await expect(add).toBeEnabled();
+  await expect(add).toHaveAttribute("data-capture-mode", "voice");
+  await add.click();
+
+  const voiceDialog = page.getByRole("dialog", { name: "Registro por voz" });
+  await expect(voiceDialog).toBeVisible();
+  await expect(voiceDialog.getByRole("button", { name: "Gravar gasto" })).toBeFocused();
+  await expect(voiceDialog.locator(".voice-example")).toBeVisible();
+  const manual = voiceDialog.getByRole("button", { name: "Preencher manualmente" });
+  await expect(manual).toBeVisible();
   await manual.click();
+
   const editor = page.getByRole("dialog", { name: "Novo gasto" });
   const price = editor.getByLabel("Valor (R$)", { exact: true });
   await expect(price).toBeFocused();
@@ -1442,16 +1564,17 @@ test("o primeiro gasto pode ser preenchido direto no Início", async ({ page }) 
   await editor.getByLabel("Categoria", { exact: true }).selectOption("Casa");
   await editor.getByRole("button", { name: "Confirmar gasto" }).click();
   await expect(page.getByText("Gasto confirmado para 28 de fevereiro de 2026.")).toBeVisible();
-  await expect(manual).toHaveCount(0);
+  await expect(page.locator(".voice-card")).toHaveCount(0);
   await expect(page.getByText("Sem gastos neste período.")).toBeVisible();
   await page.getByRole("button", { name: "Ver no Histórico" }).click();
   await expect(page).toHaveURL(/#historico$/);
+  await expect(page.getByRole("heading", { level: 1, name: "Histórico" })).not.toHaveClass("sr-only");
   await expect(page.getByRole("heading", { name: "Gasto fictício do mês passado" })).toBeVisible();
 
   const search = page.getByRole("searchbox", { name: "Buscar no histórico" });
   await search.fill("sem resultado");
   await page.getByRole("button", { name: "Novo gasto" }).click();
-  await page.getByRole("dialog", { name: "Novo gasto" })
+  await page.getByRole("dialog", { name: "Registro por voz" })
     .getByRole("button", { name: "Preencher manualmente" }).click();
   await price.fill("18,00");
   await editor.getByLabel("Descrição").fill("Gasto fictício de outro dia");
@@ -1476,7 +1599,9 @@ test("falha temporária no salvamento mantém campos e devolve o foco à tentati
   });
   await page.goto(url);
   await login(page, email);
-  await page.getByRole("main").getByRole("button", { name: "Preencher manualmente" }).click();
+  await page.getByRole("button", { name: "Novo gasto" }).click();
+  await page.getByRole("dialog", { name: "Registro por voz" })
+    .getByRole("button", { name: "Preencher manualmente" }).click();
   const editor = page.getByRole("dialog", { name: "Novo gasto" });
   const price = editor.getByLabel("Valor (R$)", { exact: true });
   await price.fill("21,90");
@@ -1528,6 +1653,7 @@ test("gerenciar categorias pessoais em Ajustes trata 409 sem derrubar a sessão 
   await expect(input).toHaveAttribute("maxlength", "80");
 
   await section.getByRole("button", { name: "Excluir categoria Transporte" }).click();
+  await section.getByRole("button", { name: "Sim, excluir" }).click();
   const alert = section.getByRole("alert");
   await expect(alert).toHaveText("Não é possível excluir uma categoria pessoal que possui gastos.");
   await expect(page.getByRole("heading", { name: "Ajustes" })).toBeVisible();
@@ -1546,6 +1672,7 @@ test("gerenciar categorias pessoais em Ajustes trata 409 sem derrubar a sessão 
   await expect(page.getByRole("heading", { name: "Ajustes" })).toBeVisible();
 
   await section.getByRole("button", { name: "Excluir categoria Mercado" }).click();
+  await section.getByRole("button", { name: "Sim, excluir" }).click();
   await expect(alert).toHaveCount(0);
   await expect(section.getByRole("button", { name: "Excluir categoria Mercado" })).toHaveCount(0);
   expect(await section.getByRole("listitem").allTextContents()).toEqual(["Transporte"]);
@@ -1574,7 +1701,9 @@ test("editor exige categoria cadastrada, orienta quando vazio e trata rascunho d
   await page.goto(url);
   await login(page, email);
 
-  await page.getByRole("main").getByRole("button", { name: "Preencher manualmente" }).click();
+  await page.getByRole("button", { name: "Novo gasto" }).click();
+  await page.getByRole("dialog", { name: "Registro por voz" })
+    .getByRole("button", { name: "Preencher manualmente" }).click();
   const editor = page.getByRole("dialog", { name: "Novo gasto" });
   const select = editor.getByLabel("Categoria", { exact: true });
   await expect(select).toBeDisabled();
@@ -1593,7 +1722,7 @@ test("editor exige categoria cadastrada, orienta quando vazio e trata rascunho d
   await expect(settings.getByText("Lazer", { exact: true })).toBeVisible();
 
   await page.getByRole("button", { name: "Novo gasto" }).click();
-  await page.getByRole("dialog", { name: "Novo gasto" })
+  await page.getByRole("dialog", { name: "Registro por voz" })
     .getByRole("button", { name: "Preencher manualmente" }).click();
   await expect(editor.getByRole("button", { name: "Gerenciar categorias" })).toHaveCount(0);
   await expect(select).toBeEnabled();
@@ -1611,7 +1740,7 @@ test("editor exige categoria cadastrada, orienta quando vazio e trata rascunho d
 
   let draftPayload = { description: "Café coado", amount: 1200, date: "2026-03-15", category: null };
   await page.route(url + "/api/drafts", (route) => route.fulfill({ json: draftPayload }));
-  await page.getByRole("button", { name: "Registrar por voz" }).click();
+  await page.getByRole("button", { name: "Novo gasto" }).click();
   await page.getByRole("button", { name: "Gravar gasto" }).click();
   const stop = page.getByRole("button", { name: "Parar e interpretar" });
   await expect(stop).toBeEnabled();
@@ -1631,7 +1760,7 @@ test("editor exige categoria cadastrada, orienta quando vazio e trata rascunho d
   await expect(page.getByRole("heading", { name: "Café coado" })).toBeVisible();
 
   draftPayload = { description: "Livro técnico", amount: 5500, date: "2026-03-15", category: "Educação" };
-  await page.getByRole("button", { name: "Registrar por voz" }).click();
+  await page.getByRole("button", { name: "Novo gasto" }).click();
   await page.getByRole("button", { name: "Gravar gasto" }).click();
   await expect(stop).toBeEnabled();
   await page.waitForTimeout(450);
@@ -1653,7 +1782,7 @@ test("editor exige categoria cadastrada, orienta quando vazio e trata rascunho d
   await expect(page.getByRole("heading", { name: "Livro técnico" })).toBeVisible();
 });
 
-test("voz desativada orienta ao preenchimento manual nos quatro pontos de entrada sem acionar o microfone", async ({
+test("voz desativada abre direto o editor manual sem microfone nos pontos de entrada", async ({
   page,
   context,
 }) => {
@@ -1668,18 +1797,20 @@ test("voz desativada orienta ao preenchimento manual nos quatro pontos de entrad
   await login(page, email);
 
   const voiceDisabledText = "O registro por voz está desativado neste ambiente. Preencha o gasto manualmente.";
-  const main = page.getByRole("main");
-  await expect(main.getByRole("heading", { name: "Registre seu primeiro gasto" })).toBeVisible();
-  await expect(main.getByText(voiceDisabledText)).toBeVisible();
-  await expect(main.getByRole("button", { name: "Preencher manualmente" })).toBeEnabled();
+  const add = page.getByRole("button", { name: "Novo gasto" });
+  await expect(page.locator(".voice-card")).toHaveCount(0);
+  await expect(add).toBeEnabled();
+  await expect(add).toHaveAttribute("data-capture-mode", "manual");
   await expect(page.getByRole("button", { name: "Registrar por voz" })).toHaveCount(0);
-  await expect(page.locator(".voice-card-orb")).toHaveCount(0);
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
 
-  await main.getByRole("button", { name: "Preencher manualmente" }).click();
+  await add.click();
   const editor = page.getByRole("dialog", { name: "Novo gasto" });
   const price = editor.getByLabel("Valor (R$)", { exact: true });
+  await expect(editor).toBeVisible();
   await expect(price).toBeFocused();
+  await expect(editor.getByRole("button", { name: "Preencher manualmente" })).toHaveCount(0);
+  await expect(editor.getByRole("button", { name: "Gravar gasto" })).toHaveCount(0);
   await expect(editor.getByRole("button", { name: "Registrar por voz" })).toHaveCount(0);
   await expect(editor.getByRole("status")).toHaveCount(0);
   await price.fill("12,50");
@@ -1689,21 +1820,16 @@ test("voz desativada orienta ao preenchimento manual nos quatro pontos de entrad
   await editor.getByRole("button", { name: "Confirmar gasto" }).click();
   await expect(editor).toHaveCount(0);
   await expect(page.getByRole("heading", { name: "Passagem manual" })).toBeVisible();
-
-  await expect(main.getByRole("heading", { name: "Registre um gasto" })).toBeVisible();
-  await expect(main.getByRole("heading", { name: "Registre por voz" })).toHaveCount(0);
-  await expect(main.getByText(voiceDisabledText)).toBeVisible();
-  await expect(main.getByRole("button", { name: "Preencher manualmente" })).toBeEnabled();
+  await expect(page.locator(".voice-card")).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Registrar por voz" })).toHaveCount(0);
-  await expect(page.locator(".voice-card-orb")).toHaveCount(0);
 
   for (const width of [320, 390, 1280]) {
     await page.setViewportSize({ width, height: 844 });
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
+    await expect(page.getByRole("button", { name: "Novo gasto" })).toHaveAttribute("data-capture-mode", "manual");
   }
   await page.setViewportSize({ width: 390, height: 844 });
 
-  const add = page.getByRole("button", { name: "Novo gasto" });
   await add.click();
   await expect(editor).toBeVisible();
   await expect(price).toBeFocused();
@@ -1794,7 +1920,7 @@ test("instalação da PWA no Android exibe o botão em Ajustes e na barra latera
 
   await expect(settingsInstall).toBeVisible();
   await expect(sidebarInstall).toBeHidden();
-  expect(await nav.locator("button:visible").count()).toBe(5);
+  expect(await nav.locator("button:visible").count()).toBe(4);
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
 
   await page.setViewportSize({ width: 1280, height: 844 });
@@ -1912,7 +2038,7 @@ test("convite com senhas diferentes mostra erro sem enviar resgate", async ({ pa
   await expect(page.getByRole("heading", { name: "Criar conta" })).toBeVisible();
   await fillInviteForm(page, "convidada-divergente@example.test", "senha-ficticia-1", "senha-ficticia-2");
   await page.getByRole("button", { name: "Criar conta" }).click();
-  await expect(page.getByRole("status")).toHaveText("As senhas não conferem.");
+  await expect(page.getByRole("alert")).toHaveText("As senhas não conferem.");
   expect(redeemCalls).toBe(0);
 });
 
@@ -1938,7 +2064,7 @@ test("convite válido envia resgate com CSRF e autentica automaticamente", async
     csrf: "fixture",
     body: { token: "tok123", email, password },
   });
-  await expect(page.getByRole("heading", { name: "Início" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Meus gastos" })).toHaveClass("sr-only");
   expect(account).toBe(email);
 });
 
@@ -1952,7 +2078,7 @@ test("convite inválido exibe mensagem amigável e mantém acesso ao login", asy
   );
   await page.getByRole("button", { name: "Criar conta" }).click();
   expect((await rejected).headers()["x-budgeting-error"]).toBe("invite-invalid");
-  await expect(page.getByRole("status")).toHaveText(
+  await expect(page.getByRole("alert")).toHaveText(
     "Este link de convite é inválido, expirou ou já foi usado.",
   );
   const existingAccount = page.getByRole("button", { name: "Já tenho conta" });
@@ -1969,7 +2095,7 @@ test("usuário autenticado que abre link de convite permanece no diário sem res
   });
 
   await page.goto(url + "/#convite=tok123");
-  await expect(page.getByRole("heading", { name: "Início" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Meus gastos" })).toHaveClass("sr-only");
   await expect(saved).toBeVisible();
   await expect(page.getByRole("heading", { name: "Criar conta" })).toHaveCount(0);
   expect(await page.evaluate(() => location.hash)).toBe("");
@@ -2010,7 +2136,7 @@ test("parcelamento manual cria parcelas mensais, exibe badge e não estoura mobi
 
   await expect(page.getByText("Gasto parcelado em 3x confirmado.")).toBeVisible();
   await expect(page.getByRole("heading", { name: "Curso fictício" })).toBeVisible();
-  await expect(page.getByLabel("Parcela 1 de 3")).toHaveText("1/3");
+  await expect(page.locator(".expense-installment", { hasText: "Parcela 1 de 3" })).toContainText("1/3");
   await expect(page.locator(".expense-amount").first()).toContainText("100,00");
 
   const pageOverflow = await page.evaluate(
@@ -2021,7 +2147,7 @@ test("parcelamento manual cria parcelas mensais, exibe badge e não estoura mobi
   await page.getByRole("button", { name: "Histórico", exact: true }).click();
   await page.getByRole("button", { name: "Próximo mês" }).click();
   await expect(page.getByRole("heading", { name: "Curso fictício" })).toBeVisible();
-  await expect(page.getByLabel("Parcela 2 de 3")).toHaveText("2/3");
+  await expect(page.locator(".expense-installment", { hasText: "Parcela 2 de 3" })).toContainText("2/3");
   await expect(page.locator(".summary > strong").or(page.locator(".expense-amount")).first()).toContainText("100,00");
 });
 
@@ -2049,7 +2175,8 @@ test("rascunho de voz com parcelas preenche o formulário e cria o parcelamento"
   await page.goto(url);
   await login(page, email);
   await page.getByRole("button", { name: "Novo gasto" }).click();
-  await page.getByRole("dialog").getByRole("button", { name: "Registrar por voz" }).click();
+  await expect(page.getByRole("dialog", { name: "Registro por voz" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Gravar gasto" })).toBeFocused();
   await page.getByRole("button", { name: "Gravar gasto" }).click();
   const stop = page.getByRole("button", { name: "Parar e interpretar" });
   await expect(stop).toBeEnabled();
@@ -2062,12 +2189,12 @@ test("rascunho de voz com parcelas preenche o formulário e cria o parcelamento"
     "1ª de R$ 33,34 e 2 de R$ 33,33 · mar/2026 a mai/2026",
   );
   await page.getByRole("button", { name: "Confirmar 3 parcelas" }).click();
-  await expect(page.getByLabel("Parcela 1 de 3")).toHaveText("1/3");
+  await expect(page.locator(".expense-installment", { hasText: "Parcela 1 de 3" })).toContainText("1/3");
   await expect(page.locator(".expense-amount").first()).toContainText("33,34");
 
   await page.getByRole("button", { name: "Histórico", exact: true }).click();
   await page.getByRole("button", { name: "Próximo mês" }).click();
-  await expect(page.getByLabel("Parcela 2 de 3")).toHaveText("2/3");
+  await expect(page.locator(".expense-installment", { hasText: "Parcela 2 de 3" })).toContainText("2/3");
   await expect(page.locator(".expense-amount").first()).toContainText("33,33");
 });
 
@@ -2098,6 +2225,7 @@ test("edição individual de parcela preserva badge e aviso; exclusão permite s
   await login(page, email);
 
   await page.getByRole("button", { name: "Histórico", exact: true }).click();
+  await page.getByRole("button", { name: "Bicicleta" }).click();
   await page.getByRole("button", { name: "Editar" }).click();
   await expect(page.getByLabel("Parcelas", { exact: true })).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Crédito" })).toHaveAttribute("aria-pressed", "true");
@@ -2110,7 +2238,7 @@ test("edição individual de parcela preserva badge e aviso; exclusão permite s
   await page.getByLabel("Descrição", { exact: true }).fill("Bicicleta parcela 1");
   await page.getByRole("button", { name: "Salvar alterações" }).click();
   await expect(page.getByRole("heading", { name: "Bicicleta parcela 1" })).toBeVisible();
-  await expect(page.getByLabel("Parcela 1 de 3")).toHaveText("1/3");
+  await expect(page.locator(".expense-installment", { hasText: "Parcela 1 de 3" })).toContainText("1/3");
 
   await page.getByRole("button", { name: "Excluir" }).click();
   await expect(page.getByText("Excluir esta parcela ou todo o parcelamento?")).toBeVisible();
@@ -2121,8 +2249,9 @@ test("edição individual de parcela preserva badge e aviso; exclusão permite s
 
   await page.getByRole("button", { name: "Próximo mês" }).click();
   await expect(page.getByRole("heading", { name: "Bicicleta" })).toBeVisible();
-  await expect(page.getByLabel("Parcela 2 de 3")).toHaveText("2/3");
+  await expect(page.locator(".expense-installment", { hasText: "Parcela 2 de 3" })).toContainText("2/3");
 
+  await page.getByRole("button", { name: "Bicicleta" }).click();
   await page.getByRole("button", { name: "Excluir" }).click();
   await expect(page.getByRole("button", { name: "Excluir todas (2)" })).toBeVisible();
   await page.getByRole("button", { name: "Excluir todas (2)" }).click();
@@ -2151,7 +2280,7 @@ test("forma de pagamento controla parcelas, exige seleção e detecta na descri�
   await editor.getByLabel("Descrição", { exact: true }).fill("Compra teste");
   await editor.getByLabel("Categoria", { exact: true }).selectOption("Casa");
   await editor.getByRole("button", { name: "Confirmar gasto" }).click();
-  await expect(editor.locator("#editor-payment-method")).toHaveAttribute("aria-invalid", "true");
+  await expect(editor.locator("#editor-payment-method")).toHaveAttribute("data-invalid", "true");
   await expect(editor.getByText("Selecione a forma de pagamento.")).toBeVisible();
 
   await editor.getByRole("button", { name: "Pix" }).click();
@@ -2226,6 +2355,7 @@ test("edição de gasto antigo sem pagamento converte à vista em parcelado e tr
 
   await page.getByRole("button", { name: "Histórico", exact: true }).click();
   const sofaRow = page.getByRole("listitem").filter({ has: page.getByRole("heading", { name: "Sofá legado" }) });
+  await sofaRow.getByRole("button", { name: "Sofá legado" }).click();
   await sofaRow.getByRole("button", { name: "Editar" }).click();
   const editor = page.getByRole("dialog", { name: "Editar gasto" });
   await expect(editor.getByRole("button", { name: "Crédito" })).toHaveAttribute("aria-pressed", "true");
@@ -2237,6 +2367,7 @@ test("edição de gasto antigo sem pagamento converte à vista em parcelado e tr
   await expect(sofaRow.locator(".expense-payment")).toHaveText("Crédito");
 
   const geladeiraRow = page.getByRole("listitem").filter({ has: page.getByRole("heading", { name: "Geladeira antiga" }) });
+  await geladeiraRow.getByRole("button", { name: "Geladeira antiga" }).click();
   await geladeiraRow.getByRole("button", { name: "Editar" }).click();
   await editor.getByRole("button", { name: "Salvar alterações" }).click();
   await expect(editor.getByText("Selecione a forma de pagamento.")).toBeVisible();
@@ -2251,7 +2382,7 @@ test("edição de gasto antigo sem pagamento converte à vista em parcelado e tr
   await expect(page.getByText("Gasto parcelado em 4x salvo.")).toBeVisible();
   const convertedRow = page.getByRole("listitem").filter({ has: page.getByRole("heading", { name: "Geladeira antiga" }) });
   await expect(convertedRow.locator(".expense-payment")).toHaveText("Crédito");
-  await expect(convertedRow.getByLabel("Parcela 1 de 4")).toHaveText("1/4");
+  await expect(convertedRow.locator(".expense-installment", { hasText: "Parcela 1 de 4" })).toContainText("1/4");
   await expect(convertedRow.locator(".expense-amount")).toContainText("300,00");
 });
 
@@ -2268,7 +2399,7 @@ test("rascunhos de voz tratam Pix, Crédito, pagamento ausente e comparação", 
 
   await page.goto(url);
   await login(page, email);
-  await page.getByRole("button", { name: "Registrar por voz" }).click();
+  await page.getByRole("button", { name: "Novo gasto" }).click();
   await page.getByRole("button", { name: "Gravar gasto" }).click();
   const stop = page.getByRole("button", { name: "Parar e interpretar" });
   await expect(stop).toBeEnabled();
@@ -2335,4 +2466,1025 @@ test("histórico exibe selos de pagamento e busca por pagamento", async ({ page 
   await search.fill("dinheiro");
   await expect(page.getByRole("heading", { name: "Feira" })).toBeVisible();
   await expect(page.getByRole("heading", { name: "Livraria" })).toHaveCount(0);
+});
+
+test("Por categoria alterna Donut e Barras SVG por ícone único, agrupa Outras e não estoura 390px", async ({ page }) => {
+  account = null;
+  const email = "graficos-categoria@example.test";
+  const date = "2026-03-15";
+  const fixtures = [
+    ["Alimentação", 7000],
+    ["Casa", 6000],
+    ["Transporte", 5000],
+    ["Lazer", 4000],
+    ["Saúde", 3000],
+    ["Café", 2000],
+    ["Oficina", 1000],
+  ];
+  profiles.set(
+    email,
+    new Map(
+      fixtures.map(([category, amount], index) => [
+        `cat-${index}`,
+        { id: `cat-${index}`, description: `Despesa de ${category}`, amount, date, category },
+      ]),
+    ),
+  );
+  accountCategories.set(email, new Set(fixtures.map(([category]) => category)));
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.clock.setFixedTime(new Date(2026, 2, 15, 12));
+  await page.goto(url);
+  await login(page, email);
+
+  const section = page.getByRole("region", { name: "Por categoria" });
+  const toggle = section.getByRole("button", { name: "Alternar para gráfico de barras" });
+  await expect(toggle).toBeVisible();
+  await expect(toggle).toHaveAttribute("aria-pressed", "false");
+  await expect(section).not.toContainText("Donut");
+  await expect(section).not.toContainText("Torres");
+
+  const toggleBox = await toggle.boundingBox();
+  expect(toggleBox.width).toBeGreaterThanOrEqual(44);
+  expect(toggleBox.height).toBeGreaterThanOrEqual(44);
+
+  await expect(section.locator(".category-donut-svg")).toBeVisible();
+  await expect(section.locator(".category-donut-center")).toContainText("7");
+  await expect(section.locator(".category-donut-center")).toContainText("categorias");
+  await expect(section.locator("[style]")).toHaveCount(0);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
+
+  await toggle.click();
+  const toDonut = section.getByRole("button", { name: "Alternar para gráfico circular" });
+  await expect(toDonut).toHaveAttribute("aria-pressed", "true");
+  await expect(section.locator(".category-bars-svg")).toBeVisible();
+  await expect(section.locator(".bar-column")).toHaveCount(6);
+  const barLabels = await section.locator(".bar-category-label").allTextContents();
+  expect(barLabels).toContain("Casa");
+  expect(barLabels).toContain("Lazer");
+  expect(barLabels).toContain("Outras");
+  const barAmounts = await section.locator(".bar-amount-label").allTextContents();
+  for (const label of barAmounts) {
+    expect(label).toContain("R$");
+  }
+  await expect(section.locator("[style]")).toHaveCount(0);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
+
+  const otherToggle = section.locator(".legend-other-toggle");
+  await expect(otherToggle).toHaveAttribute("aria-expanded", "false");
+  await expect(otherToggle).toContainText("Outras (2 categorias)");
+  await otherToggle.click();
+  await expect(otherToggle).toHaveAttribute("aria-expanded", "true");
+
+  const office = section.getByRole("button", { name: /Filtrar gastos recentes por Oficina/ });
+  await expect(office).toBeVisible();
+  await office.click();
+  await expect(office).toHaveAttribute("aria-pressed", "true");
+  await expect(page.getByRole("heading", { name: "Despesa de Oficina" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Despesa de Casa" })).toHaveCount(0);
+});
+
+test("gráfico de evolução no Histórico exibe 1 linha total, responde a teclado/clique e cabe em 390px com 16 dias", async ({ page }) => {
+  account = null;
+  const email = "evolucao-historico@example.test";
+  const entries = new Map();
+  for (let day = 1; day <= 16; day++) {
+    const padded = String(day).padStart(2, "0");
+    const category = day % 2 === 0 ? "Transporte" : "Alimentação";
+    entries.set(`d-${day}`, {
+      id: `d-${day}`,
+      description: `Gasto dia ${day}`,
+      amount: day * 1000,
+      date: `2026-03-${padded}`,
+      category,
+    });
+  }
+  profiles.set(email, entries);
+  accountCategories.set(email, new Set(["Alimentação", "Transporte"]));
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.clock.setFixedTime(new Date(2026, 2, 16, 12));
+  await page.goto(url + "/#historico");
+  await login(page, email);
+
+  const chart = page.getByRole("region", { name: "Evolução no período" });
+  await expect(chart).toBeVisible();
+  await expect(chart.locator(".evolution-line")).toHaveCount(1);
+  await expect(chart.locator(".evolution-legend")).toHaveCount(0);
+  await expect(chart.locator("[style]")).toHaveCount(0);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
+
+  const readout = chart.locator(".evolution-readout");
+  await expect(readout).toContainText("16/03");
+  await expect(readout).toContainText("Total");
+  await expect(readout).toContainText("160,00");
+
+  const firstPoint = chart.getByRole("button", { name: /Total, 01\/03\/2026: R\$\s*10,00/ });
+  await firstPoint.focus();
+  await page.keyboard.press("Enter");
+  await expect(readout).toContainText("01/03");
+  await expect(readout).toContainText("10,00");
+
+  const midPoint = chart.getByRole("button", { name: /Total, 08\/03\/2026: R\$\s*80,00/ });
+  await midPoint.click();
+  await expect(readout).toContainText("08/03");
+  await expect(readout).toContainText("80,00");
+
+  await page.getByRole("group", { name: "Filtrar por categoria" })
+    .getByRole("button", { name: "Transporte" }).click();
+
+  await expect(chart.locator(".evolution-line")).toHaveCount(1);
+  await expect(chart.locator(".evolution-legend")).toContainText("Transporte");
+  await expect(readout).toContainText("Transporte");
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
+});
+
+test("ícones SVG de categoria no Histórico usam data-tone e zero atributo style inline no DOM", async ({ page }) => {
+  account = null;
+  const email = "icones-historico@example.test";
+  profiles.set(
+    email,
+    new Map([
+      ["h1", { id: "h1", description: "Expresso da tarde", amount: 950, date: "2026-03-15", category: "Café", paymentMethod: "pix" }],
+      ["h2", { id: "h2", description: "Corrida até o centro", amount: 2400, date: "2026-03-15", category: "Transporte", paymentMethod: "debit" }],
+    ]),
+  );
+  accountCategories.set(email, new Set(["Café", "Transporte"]));
+  await page.clock.setFixedTime(new Date(2026, 2, 15, 12));
+  await page.goto(url);
+  await login(page, email);
+
+  await expect(page.locator("[style]")).toHaveCount(0);
+  await page.getByRole("button", { name: "Histórico", exact: true }).click();
+  const icons = page.locator(".expense-icon");
+  await expect(icons).toHaveCount(2);
+  for (let i = 0; i < 2; i++) {
+    const tone = await icons.nth(i).getAttribute("data-tone");
+    expect(tone).toMatch(/^[0-7]$/);
+    await expect(icons.nth(i).locator("svg[data-icon]")).toHaveCount(1);
+  }
+  await expect(page.locator(".expense-item", { hasText: "Expresso da tarde" }).locator(".expense-icon svg")).toHaveAttribute("data-icon", "coffee");
+  await expect(page.locator(".expense-item", { hasText: "Corrida até o centro" }).locator(".expense-icon svg")).toHaveAttribute("data-icon", "car");
+  await expect(page.locator("[style]")).toHaveCount(0);
+});
+
+test("Ajustes cria categoria com ícone automático e permite trocar o ícone manualmente refletindo no Histórico", async ({ page }) => {
+  account = null;
+  const email = "ajustes-icones@example.test";
+  profiles.set(
+    email,
+    new Map([
+      ["a1", { id: "a1", description: "Ração mensal", amount: 12000, date: "2026-03-15", category: "Cuidados do Rex", paymentMethod: "pix" }],
+    ]),
+  );
+  accountCategories.set(email, new Set(["Cuidados do Rex"]));
+  await page.clock.setFixedTime(new Date(2026, 2, 15, 12));
+  await page.goto(url);
+  await login(page, email);
+
+  await page.getByRole("button", { name: "Ajustes" }).click();
+  await page.getByLabel("Nova categoria").fill("Padaria");
+  await page.getByRole("button", { name: "Adicionar categoria" }).click();
+  await expect(page.locator(".categories-status")).toContainText('Categoria "Padaria" adicionada com ícone Café e padaria.');
+  await expect(page.getByRole("button", { name: "Alterar ícone da categoria Padaria" }).locator("svg")).toHaveAttribute("data-icon", "coffee");
+
+  const trigger = page.getByRole("button", { name: "Alterar ícone da categoria Cuidados do Rex" });
+  await expect(trigger).toHaveAttribute("aria-expanded", "false");
+  await expect(trigger.locator("svg")).toHaveAttribute("data-icon", "tag");
+  await trigger.click();
+  await expect(trigger).toHaveAttribute("aria-expanded", "true");
+
+  const picker = page.getByRole("group", { name: "Escolher ícone para Cuidados do Rex" });
+  await expect(picker.locator(".category-icon-option")).toHaveCount(30);
+  const putIcon = page.waitForResponse((response) =>
+    response.request().method() === "PUT" && response.url().includes("/api/categories/"),
+  );
+  await picker.getByRole("button", { name: "Pets" }).click();
+  expect((await putIcon).status()).toBe(200);
+  await expect(trigger).toHaveAttribute("aria-expanded", "false");
+  await expect(trigger.locator("svg")).toHaveAttribute("data-icon", "paw");
+  await expect(page.locator(".categories-status")).toContainText('Ícone de "Cuidados do Rex" alterado para Pets.');
+
+  await page.getByRole("button", { name: "Histórico", exact: true }).click();
+  await expect(page.locator(".expense-item", { hasText: "Ração mensal" }).locator(".expense-icon svg")).toHaveAttribute("data-icon", "paw");
+  await expect(page.locator("[style]")).toHaveCount(0);
+});
+
+test("confirmação de Sair cancela mantendo sessão e confirma encerramento inclusive offline", async ({ page, context }) => {
+  await synchronizedDiary(page);
+  await page.getByRole("button", { name: "Ajustes" }).click();
+
+  const signOut = page.getByRole("button", { name: "Sair", exact: true });
+  await signOut.click();
+  await expect(page.getByText("Sair da conta e remover a cópia offline?")).toBeVisible();
+  const cancel = page.getByRole("button", { name: "Cancelar" });
+  await expect(cancel).toBeFocused();
+  await cancel.click();
+  await expect(signOut).toBeVisible();
+  await expect(signOut).toBeFocused();
+  await expect(page.getByRole("heading", { name: "Ajustes" })).toBeVisible();
+
+  await context.setOffline(true);
+  await page.reload();
+  await expect(page.getByRole("heading", { name: "Ajustes" })).toBeVisible();
+  await expect(page.getByLabel("Nova categoria")).toBeDisabled();
+  await expect(signOut).toBeEnabled();
+  await signOut.click();
+  const confirm = page.getByRole("button", { name: "Sim, sair" });
+  await expect(confirm).toBeEnabled();
+  await confirm.click();
+  await expect(page.getByRole("heading", { name: "Entrar" })).toBeVisible();
+});
+
+test("entradas extremas em 390x844 mantêm zero overflow, inputs >= 16px e botões >= 44px", async ({ page }) => {
+  account = null;
+  const email = "harden-extremo@example.test";
+  const longCategory = "SuperCategoriaDeTesteParaVerificarQuebraDeTextoSemEstourarLarguraNoCelular123456";
+  expect(longCategory.length).toBe(80);
+  const longDescription = "Compra extraordinária supermercado 🛒🎉💳 com descrição contínua SemEspacosParaForcarQuebraDeLinhaTotalmenteContida";
+  profiles.set(
+    email,
+    new Map([
+      ["ext-1", { id: "ext-1", description: longDescription, amount: 987654321, date: "2026-03-15", category: longCategory, paymentMethod: "credit" }],
+    ]),
+  );
+  accountCategories.set(email, new Set([longCategory]));
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.clock.setFixedTime(new Date(2026, 2, 15, 12));
+  await page.goto(url);
+  await login(page, email);
+
+  async function assertLayoutAndTargets() {
+    const metrics = await page.evaluate(() => {
+      const overflow = document.documentElement.scrollWidth - window.innerWidth;
+      const smallButtons = [];
+      for (const button of document.querySelectorAll("button")) {
+        const rect = button.getBoundingClientRect();
+        if (rect.width === 0 || rect.height === 0) continue;
+        if (rect.height < 43.5) {
+          smallButtons.push({
+            text: (button.getAttribute("aria-label") || button.textContent || "").trim(),
+            height: rect.height,
+          });
+        }
+      }
+      const smallInputs = [];
+      for (const field of document.querySelectorAll("input, select")) {
+        const rect = field.getBoundingClientRect();
+        if (rect.width === 0 || rect.height === 0) continue;
+        const style = getComputedStyle(field);
+        if (style.opacity === "0") continue;
+        const fontSize = parseFloat(style.fontSize);
+        if (fontSize < 16) {
+          smallInputs.push({ name: field.id || field.name || field.type, fontSize });
+        }
+      }
+      return { overflow, smallButtons, smallInputs };
+    });
+    expect(metrics.overflow).toBeLessThanOrEqual(0);
+    expect(metrics.smallButtons).toEqual([]);
+    expect(metrics.smallInputs).toEqual([]);
+    await expect(page.locator("[style]")).toHaveCount(0);
+  }
+
+  await expect(page.getByRole("heading", { name: longDescription })).toBeVisible();
+  await assertLayoutAndTargets();
+
+  await page.getByRole("button", { name: "Histórico", exact: true }).click();
+  await expect(page.getByRole("searchbox", { name: "Buscar no histórico" })).toBeVisible();
+  await assertLayoutAndTargets();
+
+  await page.getByRole("button", { name: "Ajustes" }).click();
+  await expect(page.getByLabel("Nova categoria")).toBeVisible();
+  await assertLayoutAndTargets();
+
+  await page.getByRole("button", { name: `Alterar ícone da categoria ${longCategory}` }).click();
+  await assertLayoutAndTargets();
+});
+
+test("navegação em 3 abas, selo Online oculto, Offline visível e FAB circular 56px no mobile", async ({ page, context }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await synchronizedDiary(page);
+
+  const nav = page.getByRole("navigation", { name: "Navegação principal" });
+  await expect(nav.getByRole("button", { name: "Início" })).toHaveAttribute("aria-current", "page");
+  await expect(nav.getByRole("button", { name: "Histórico" })).toBeVisible();
+  await expect(nav.getByRole("button", { name: "Ajustes" })).toBeVisible();
+  await expect(nav.getByRole("button", { name: "Análises" })).toHaveCount(0);
+
+  await expect(page.locator(".shell-status")).toHaveCount(0);
+  await expect(page.getByText("Online", { exact: true })).toHaveCount(0);
+
+  const fab = nav.getByRole("button", { name: "Novo gasto" });
+  const fabBox = await fab.boundingBox();
+  expect(fabBox.width).toBeCloseTo(56, 0);
+  expect(fabBox.height).toBeCloseTo(56, 0);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
+
+  await page.goto(url + "/#analises");
+  await expect(nav.getByRole("button", { name: "Início" })).toHaveAttribute("aria-current", "page");
+
+  await context.setOffline(true);
+  const offlineBadge = page.locator(".shell-status");
+  await expect(offlineBadge).toBeVisible();
+  await expect(offlineBadge).toHaveText("Offline");
+  await context.setOffline(false);
+  await expect(offlineBadge).toHaveCount(0);
+});
+
+test("extrato exibe subtotal diário, valores sem sinal negativo e expande ações por toque", async ({ page }) => {
+  account = null;
+  const email = "extrato-revolut@example.test";
+  profiles.set(
+    email,
+    new Map([
+      ["e1", { id: "e1", description: "Café da manhã", amount: 1850, date: "2026-03-15", category: "Café", paymentMethod: "pix" }],
+      ["e2", { id: "e2", description: "Almoço executivo", amount: 4200, date: "2026-03-15", category: "Alimentação", paymentMethod: "debit" }],
+      ["e3", { id: "e3", description: "Corrida de ontem", amount: 2790, date: "2026-03-14", category: "Transporte", paymentMethod: "credit" }],
+    ]),
+  );
+  accountCategories.set(email, new Set(["Café", "Alimentação", "Transporte"]));
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.clock.setFixedTime(new Date(2026, 2, 15, 12));
+  await page.goto(url + "/#historico");
+  await login(page, email);
+
+  const dayHeaders = page.locator(".expense-day-header");
+  await expect(dayHeaders).toHaveCount(2);
+  await expect(dayHeaders.nth(0)).toContainText("Hoje");
+  await expect(dayHeaders.nth(0).locator(".expense-day-total")).toContainText("60,50");
+  await expect(dayHeaders.nth(1)).toContainText("Ontem");
+  await expect(dayHeaders.nth(1).locator(".expense-day-total")).toContainText("27,90");
+
+  const amounts = await page.locator(".expense-amount").allTextContents();
+  expect(amounts).toHaveLength(3);
+  for (const amount of amounts) {
+    expect(amount).not.toContain("-");
+  }
+
+  const toggle = page.getByRole("button", { name: "Almoço executivo" });
+  await expect(toggle).toHaveAttribute("aria-expanded", "false");
+  await expect(page.getByRole("button", { name: "Editar" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Excluir" })).toHaveCount(0);
+
+  await toggle.click();
+  await expect(toggle).toHaveAttribute("aria-expanded", "true");
+  await expect(page.getByRole("button", { name: "Editar" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Excluir" })).toBeVisible();
+
+  await toggle.click();
+  await expect(toggle).toHaveAttribute("aria-expanded", "false");
+  await expect(page.getByRole("button", { name: "Editar" })).toHaveCount(0);
+});
+
+test("Histórico filtra por múltiplos chips com Ver mais (+N), gaveta Filtros e Limpar filtros", async ({ page }) => {
+  account = null;
+  const email = "filtros-historico@example.test";
+  profiles.set(
+    email,
+    new Map([
+      ["f1", { id: "f1", description: "Mercado semana 1", amount: 18000, date: "2026-03-02", category: "Mercado", paymentMethod: "debit" }],
+      ["f2", { id: "f2", description: "Mercado semana 2", amount: 22000, date: "2026-03-10", category: "Mercado", paymentMethod: "pix" }],
+      ["f3", { id: "f3", description: "Uber centro", amount: 3500, date: "2026-03-05", category: "Transporte", paymentMethod: "credit" }],
+      ["f4", { id: "f4", description: "Ônibus", amount: 600, date: "2026-03-12", category: "Transporte", paymentMethod: "cash" }],
+      ["f5", { id: "f5", description: "Almoço", amount: 4500, date: "2026-03-08", category: "Alimentação", paymentMethod: "pix" }],
+      [
+        "f6",
+        {
+          id: "f6",
+          description: "Fone Bluetooth",
+          amount: 12000,
+          date: "2026-03-14",
+          category: "Tecnologia",
+          paymentMethod: "credit",
+          installmentGroup: "g-fone",
+          installmentNumber: 1,
+          installmentTotal: 3,
+        },
+      ],
+      ["f7", { id: "f7", description: "Cinema", amount: 5000, date: "2026-03-15", category: "Lazer", paymentMethod: "credit" }],
+    ]),
+  );
+  accountCategories.set(email, new Set(["Mercado", "Transporte", "Alimentação", "Tecnologia", "Lazer"]));
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.clock.setFixedTime(new Date(2026, 2, 15, 12));
+  await page.goto(url + "/#historico");
+  await login(page, email);
+
+  const chipGroup = page.getByRole("group", { name: "Filtrar por categoria" });
+  const allChip = chipGroup.getByRole("button", { name: "Todas" });
+  await expect(allChip).toHaveAttribute("aria-pressed", "true");
+  const moreChip = chipGroup.getByRole("button", { name: "Ver mais (+2)" });
+  await expect(moreChip).toHaveAttribute("aria-expanded", "false");
+
+  const drawerToggle = page.getByRole("button", { name: /^Filtros/ });
+  await expect(drawerToggle).toHaveAttribute("aria-expanded", "false");
+  await expect(drawerToggle.locator(".filter-badge")).toHaveCount(0);
+
+  await chipGroup.getByRole("button", { name: "Mercado" }).click();
+  await chipGroup.getByRole("button", { name: "Transporte" }).click();
+  await expect(allChip).toHaveAttribute("aria-pressed", "false");
+  await expect(drawerToggle.locator(".filter-badge")).toHaveCount(0);
+
+  const chart = page.getByRole("region", { name: "Evolução no período" });
+  await expect(chart.locator(".evolution-line")).toHaveCount(2);
+  await expect(chart.locator(".evolution-legend")).toContainText("Mercado");
+  await expect(chart.locator(".evolution-legend")).toContainText("Transporte");
+  await expect(page.getByRole("heading", { name: "Cinema" })).toHaveCount(0);
+
+  await moreChip.click();
+  await expect(chipGroup.getByRole("button", { name: "Ver menos" })).toHaveAttribute("aria-expanded", "true");
+  await expect(chipGroup.getByRole("button", { name: "Tecnologia" })).toBeVisible();
+  await allChip.click();
+  await expect(allChip).toHaveAttribute("aria-pressed", "true");
+
+  await drawerToggle.click();
+  await expect(drawerToggle).toHaveAttribute("aria-expanded", "true");
+  await page.getByRole("group", { name: "Forma de pagamento" }).getByRole("button", { name: "Crédito" }).click();
+  await expect(drawerToggle.locator(".filter-badge")).toHaveText("1");
+  await page.getByRole("group", { name: "Tipo de gasto" }).getByRole("button", { name: "Parcelado" }).click();
+  await expect(drawerToggle.locator(".filter-badge")).toHaveText("2");
+  await expect(page.getByRole("heading", { name: "Fone Bluetooth" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Cinema" })).toHaveCount(0);
+
+  await page.getByLabel("Valor mínimo (R$)").fill("500,00");
+  await expect(drawerToggle.locator(".filter-badge")).toHaveText("3");
+  await expect(page.getByText("Nenhum gasto corresponde aos filtros aplicados.")).toBeVisible();
+
+  await page.locator(".dashboard-empty").getByRole("button", { name: "Limpar filtros" }).click();
+  await expect(drawerToggle.locator(".filter-badge")).toHaveCount(0);
+  await expect(page.getByRole("heading", { name: "Cinema" })).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
+});
+
+test("Ajustes exibe bloco recolhido Sobre o Ecoa com versão, autor e link externo seguro", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await synchronizedDiary(page);
+
+  await page.getByRole("button", { name: "Ajustes" }).click();
+  const about = page.locator("details.settings-about");
+  await expect(about).toBeVisible();
+  expect(await about.getAttribute("open")).toBeNull();
+
+  await about.locator("summary").click();
+  await expect(about).toHaveAttribute("open", "");
+  await expect(about).toContainText("v0.1.0");
+  await expect(about).toContainText("Eduardo Carvalho");
+  const repoLink = about.getByRole("link", { name: "Código-fonte no GitHub" });
+  await expect(repoLink).toHaveAttribute("href", "https://github.com/eduardo-fcarvalho/budgeting-with-ai");
+  await expect(repoLink).toHaveAttribute("target", "_blank");
+  await expect(repoLink).toHaveAttribute("rel", "noopener noreferrer");
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
+});
+
+test("polish: theme-color acompanha claro/escuro e modo escuro mantém zero erros, zero overflow e foco visível em 390x844 e 1280x800", async ({ page }) => {
+  const consoleErrors = [];
+  const pageErrors = [];
+  page.on("console", (msg) => {
+    if (msg.type() === "error") consoleErrors.push(msg.text());
+  });
+  page.on("pageerror", (error) => pageErrors.push(error.message));
+
+  await page.emulateMedia({ colorScheme: "light" });
+  account = null;
+  const email = "polish-tema@example.test";
+  profiles.set(
+    email,
+    new Map([
+      ["p1", { id: "p1", description: "Almoço executivo", amount: 3850, date: "2026-03-15", category: "Alimentação", paymentMethod: "pix" }],
+      ["p2", { id: "p2", description: "Corrida centro", amount: 2400, date: "2026-03-10", category: "Transporte", paymentMethod: "debit" }],
+      ["p3", { id: "p3", description: "Cinema domingo", amount: 4500, date: "2026-03-05", category: "Lazer", paymentMethod: "credit" }],
+    ]),
+  );
+  accountCategories.set(email, new Set(["Alimentação", "Transporte", "Lazer"]));
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.clock.setFixedTime(new Date(2026, 2, 15, 12));
+  await page.goto(url);
+  await login(page, email);
+
+  const themeColor = () =>
+    page.evaluate(() => document.querySelector('meta[name="theme-color"]')?.getAttribute("content"));
+  await expect.poll(themeColor).toBe("#f4f4f6");
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
+
+  const manifest = await page.evaluate(async () => {
+    const response = await fetch("/manifest.webmanifest");
+    return response.json();
+  });
+  expect(manifest.background_color).toBe("#f4f4f6");
+  expect(manifest.theme_color).toBe("#101218");
+
+  await page.getByRole("button", { name: "Ajustes" }).click();
+  const themeToggle = page.getByRole("button", { name: "Tema escuro" });
+  await themeToggle.click();
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
+  await expect.poll(themeColor).toBe("#000000");
+
+  await themeToggle.click();
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
+  await expect.poll(themeColor).toBe("#f4f4f6");
+
+  await themeToggle.click();
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
+  await expect.poll(themeColor).toBe("#000000");
+
+  async function assertPolishQuality() {
+    const metrics = await page.evaluate(() => {
+      const overflow = document.documentElement.scrollWidth - window.innerWidth;
+      const smallTexts = [];
+      for (const el of document.querySelectorAll("body *")) {
+        if (el.closest(".sr-only") || el.classList.contains("sr-only")) continue;
+        const rect = el.getBoundingClientRect();
+        if (rect.width === 0 || rect.height === 0) continue;
+        const hasDirectText = Array.from(el.childNodes).some(
+          (node) => node.nodeType === Node.TEXT_NODE && node.textContent.trim().length > 0,
+        );
+        if (!hasDirectText) continue;
+        const fontSize = parseFloat(getComputedStyle(el).fontSize);
+        if (fontSize < 11.9) {
+          smallTexts.push({ tag: el.tagName, text: el.textContent.trim().slice(0, 30), fontSize });
+        }
+      }
+      const smallControls = [];
+      for (const el of document.querySelectorAll("button, summary, input, select")) {
+        const rect = el.getBoundingClientRect();
+        if (rect.width === 0 || rect.height === 0) continue;
+        if (rect.height < 43.5) {
+          smallControls.push({
+            tag: el.tagName,
+            text: (el.getAttribute("aria-label") || el.textContent || "").trim().slice(0, 30),
+            height: rect.height,
+          });
+        }
+      }
+      const smallInputs = [];
+      for (const el of document.querySelectorAll("input, select")) {
+        const rect = el.getBoundingClientRect();
+        if (rect.width === 0 || rect.height === 0) continue;
+        const style = getComputedStyle(el);
+        if (style.opacity === "0") continue;
+        const fontSize = parseFloat(style.fontSize);
+        if (fontSize < 16) {
+          smallInputs.push({ tag: el.tagName, name: el.id || el.name || el.type, fontSize });
+        }
+      }
+      return { overflow, smallTexts, smallControls, smallInputs };
+    });
+    expect(metrics.overflow).toBeLessThanOrEqual(0);
+    expect(metrics.smallTexts).toEqual([]);
+    expect(metrics.smallControls).toEqual([]);
+    expect(metrics.smallInputs).toEqual([]);
+    await expect(page.locator("[style]")).toHaveCount(0);
+  }
+
+  for (const viewport of [
+    { width: 390, height: 844 },
+    { width: 1280, height: 800 },
+  ]) {
+    await page.setViewportSize(viewport);
+
+    await page.getByRole("button", { name: "Início" }).click();
+    await expect(page.getByRole("heading", { name: "Por categoria" })).toBeVisible();
+    await assertPolishQuality();
+
+    await page.getByRole("button", { name: "Histórico", exact: true }).click();
+    await expect(page.getByRole("heading", { name: "Evolução no período" })).toBeVisible();
+    const drawerToggle = page.getByRole("button", { name: /^Filtros/ });
+    if ((await drawerToggle.getAttribute("aria-expanded")) === "false") {
+      await drawerToggle.click();
+    }
+    await assertPolishQuality();
+
+    await page.getByRole("button", { name: "Ajustes" }).click();
+    await expect(page.getByRole("heading", { name: "Categorias pessoais" })).toBeVisible();
+    const about = page.locator("details.settings-about");
+    if ((await about.getAttribute("open")) === null) {
+      await about.locator("summary").click();
+    }
+    await assertPolishQuality();
+  }
+
+  // Verify keyboard :focus-visible rings on summary, SVG bar/point g[role="button"], and expense row
+  const aboutSummary = page.locator("details.settings-about summary");
+  await aboutSummary.focus();
+  await page.keyboard.press("Tab");
+  await page.keyboard.press("Shift+Tab");
+  const summaryFocus = await aboutSummary.evaluate((el) => ({
+    matches: el.matches(":focus-visible"),
+    outlineWidth: getComputedStyle(el).outlineWidth,
+    outlineStyle: getComputedStyle(el).outlineStyle,
+  }));
+  expect(summaryFocus).toEqual({ matches: true, outlineWidth: "3px", outlineStyle: "solid" });
+
+  await page.getByRole("button", { name: "Início" }).click();
+  await page.getByRole("button", { name: "Alternar para gráfico de barras" }).click();
+  const firstBar = page.locator(".bar-column").first();
+  await firstBar.focus();
+  await page.keyboard.press("Tab");
+  await page.keyboard.press("Shift+Tab");
+  const barFocus = await firstBar.evaluate((el) => ({
+    matches: el.matches(":focus-visible"),
+    outlineWidth: getComputedStyle(el).outlineWidth,
+    outlineStyle: getComputedStyle(el).outlineStyle,
+  }));
+  expect(barFocus).toEqual({ matches: true, outlineWidth: "3px", outlineStyle: "solid" });
+
+  await page.getByRole("button", { name: "Histórico", exact: true }).click();
+  const firstPoint = page.locator(".evolution-point").first();
+  await firstPoint.focus();
+  await page.keyboard.press("Tab");
+  await page.keyboard.press("Shift+Tab");
+  const pointFocus = await firstPoint.evaluate((el) => ({
+    matches: el.matches(":focus-visible"),
+    outlineWidth: getComputedStyle(el).outlineWidth,
+    outlineStyle: getComputedStyle(el).outlineStyle,
+  }));
+  expect(pointFocus).toEqual({ matches: true, outlineWidth: "3px", outlineStyle: "solid" });
+
+  const firstToggle = page.locator(".expense-toggle").first();
+  await firstToggle.focus();
+  await page.keyboard.press("Tab");
+  await page.keyboard.press("Shift+Tab");
+  const rowFocus = await page.locator(".expense-row").first().evaluate((el) => ({
+    outlineWidth: getComputedStyle(el).outlineWidth,
+    outlineStyle: getComputedStyle(el).outlineStyle,
+  }));
+  expect(rowFocus).toEqual({ outlineWidth: "3px", outlineStyle: "solid" });
+
+  expect(consoleErrors).toEqual([]);
+  expect(pageErrors).toEqual([]);
+});
+
+test("tocar em .voice-orb dentro de Gravar gasto inicia gravação e anima .voice-pulse", async ({ page, context }) => {
+  account = null;
+  const email = "voice-orb-trigger@example.test";
+  accountCategories.set(email, new Set(["Alimentação"]));
+  await context.grantPermissions(["microphone"], { origin: url });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.clock.setFixedTime(new Date(2026, 2, 15, 12));
+  await page.goto(url);
+  await login(page, email);
+
+  await page.getByRole("button", { name: "Novo gasto" }).click();
+  const voiceDialog = page.getByRole("dialog", { name: "Registro por voz" });
+  const trigger = voiceDialog.getByRole("button", { name: "Gravar gasto", exact: true });
+  await expect(trigger).toHaveCount(1);
+  const orb = trigger.locator(".voice-orb");
+  await expect(orb).toBeVisible();
+  await orb.click();
+
+  const recorder = voiceDialog.locator(".voice-recorder");
+  await expect(recorder).toHaveAttribute("data-state", "recording");
+  await expect(voiceDialog.getByRole("button", { name: "Parar e interpretar" })).toBeVisible();
+  const pulseAnimation = await recorder.locator(".voice-pulse span").first().evaluate(
+    (element) => getComputedStyle(element).animationName,
+  );
+  expect(pulseAnimation).toBe("voice-processing");
+  await voiceDialog.getByRole("button", { name: "Cancelar gravação" }).click();
+  await expect(recorder).toHaveAttribute("data-state", "idle");
+});
+
+test("criação inline de categoria com 0 categorias preserva rascunho de voz e confirma gasto sem sair do modal", async ({ page, context }) => {
+  account = null;
+  const email = "inline-categoria-rascunho@example.test";
+  await context.grantPermissions(["microphone"], { origin: url });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.clock.setFixedTime(new Date(2026, 2, 15, 12));
+  await page.route(url + "/api/drafts", (route) =>
+    route.fulfill({
+      json: {
+        description: "Padaria da esquina",
+        amount: 2450,
+        date: "2026-03-15",
+        category: null,
+        paymentMethod: "pix",
+      },
+    }),
+  );
+  await page.goto(url);
+  await login(page, email);
+
+  await page.getByRole("button", { name: "Novo gasto" }).click();
+  await page.getByRole("button", { name: "Gravar gasto" }).click();
+  const stop = page.getByRole("button", { name: "Parar e interpretar" });
+  await expect(stop).toBeEnabled();
+  await page.waitForTimeout(450);
+  await stop.click();
+
+  const review = page.getByRole("dialog", { name: "Revisar rascunho" });
+  await expect(review.getByLabel("Descrição")).toHaveValue("Padaria da esquina");
+  await expect(review.getByLabel("Valor (R$)", { exact: true })).toHaveValue("24,50");
+  await expect(review.getByRole("button", { name: "Gerenciar categorias" })).toBeVisible();
+
+  await review.getByRole("button", { name: "Criar categoria" }).click();
+  await expect(review.getByRole("alert")).toHaveText("Informe o nome da categoria pessoal.");
+
+  await review.getByLabel("Nova categoria pessoal").fill("Padaria");
+  await review.getByRole("button", { name: "Criar categoria" }).click();
+
+  await expect(review.getByLabel("Categoria", { exact: true })).toHaveValue("Padaria");
+  await expect(review.getByLabel("Descrição")).toHaveValue("Padaria da esquina");
+  await expect(review.getByLabel("Valor (R$)", { exact: true })).toHaveValue("24,50");
+  await review.getByRole("button", { name: "Confirmar gasto" }).click();
+
+  await expect(review).toHaveCount(0);
+  await expect(page.getByRole("heading", { name: "Padaria da esquina" })).toBeVisible();
+});
+
+test("exclusão de categoria em Ajustes exige confirmação em 2 passos e exibe erro 409 inline na linha", async ({ page }) => {
+  account = null;
+  const email = "confirmacao-categoria@example.test";
+  profiles.set(
+    email,
+    new Map([
+      ["c1", { id: "c1", date: "2026-03-15", description: "Passagem", amount: 500, category: "Transporte", paymentMethod: "pix" }],
+    ]),
+  );
+  accountCategories.set(email, new Set(["Transporte", "Lazer"]));
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.clock.setFixedTime(new Date(2026, 2, 15, 12));
+  await page.goto(url + "/#ajustes");
+  await login(page, email);
+
+  const section = page.getByRole("region", { name: "Categorias pessoais" });
+  const lazerItem = section.locator("li.category-item", { hasText: "Lazer" });
+  const deleteLazer = lazerItem.getByRole("button", { name: "Excluir categoria Lazer" });
+  await deleteLazer.click();
+  await expect(lazerItem.getByText('Excluir "Lazer"?')).toBeVisible();
+  const cancelBtn = lazerItem.getByRole("button", { name: "Cancelar" });
+  await expect(cancelBtn).toBeFocused();
+  await cancelBtn.click();
+  await expect(lazerItem.getByText('Excluir "Lazer"?')).toHaveCount(0);
+  await expect(deleteLazer).toBeFocused();
+  await expect(lazerItem).toBeVisible();
+
+  await deleteLazer.click();
+  await lazerItem.getByRole("button", { name: "Sim, excluir" }).click();
+  await expect(section.locator("li.category-item", { hasText: "Lazer" })).toHaveCount(0);
+
+  const transporteItem = section.locator("li.category-item", { hasText: "Transporte" });
+  await transporteItem.getByRole("button", { name: "Excluir categoria Transporte" }).click();
+  await transporteItem.getByRole("button", { name: "Sim, excluir" }).click();
+  await expect(transporteItem.getByRole("alert")).toHaveText(
+    "Não é possível excluir uma categoria pessoal que possui gastos.",
+  );
+});
+
+test("busca no Histórico sincroniza com EvolutionChart, Limpar filtros limpa a busca e min > max exibe alerta inline", async ({ page }) => {
+  account = null;
+  const email = "busca-grafico-faixa@example.test";
+  profiles.set(
+    email,
+    new Map([
+      ["s1", { id: "s1", description: "Café especial", amount: 1800, date: "2026-03-03", category: "Café", paymentMethod: "pix" }],
+      ["s2", { id: "s2", description: "Passagem de ônibus", amount: 600, date: "2026-03-10", category: "Transporte", paymentMethod: "cash" }],
+      ["s3", { id: "s3", description: "Jantar", amount: 9500, date: "2026-03-15", category: "Alimentação", paymentMethod: "credit" }],
+    ]),
+  );
+  accountCategories.set(email, new Set(["Café", "Transporte", "Alimentação"]));
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.clock.setFixedTime(new Date(2026, 2, 15, 12));
+  await page.goto(url + "/#historico");
+  await login(page, email);
+
+  const chart = page.getByRole("region", { name: "Evolução no período" });
+  await expect(chart.locator(".evolution-point")).toHaveCount(3);
+
+  const search = page.getByRole("searchbox", { name: "Buscar no histórico" });
+  await search.fill("onibus");
+  await expect(page.getByRole("heading", { name: "Passagem de ônibus" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Jantar" })).toHaveCount(0);
+  await expect(chart.locator(".evolution-point")).toHaveCount(1);
+
+  await page.locator(".history-filters-panel").getByRole("button", { name: "Limpar filtros" }).click();
+  await expect(search).toHaveValue("");
+  await expect(chart.locator(".evolution-point")).toHaveCount(3);
+  await expect(page.getByRole("heading", { name: "Jantar" })).toBeVisible();
+
+  await page.getByRole("button", { name: /^Filtros/ }).click();
+  const minInput = page.getByLabel("Valor mínimo (R$)");
+  const maxInput = page.getByLabel("Valor máximo (R$)");
+  await minInput.fill("abc");
+  await expect(minInput).toHaveAttribute("aria-invalid", "true");
+  await expect(page.locator(".history-filters-panel").getByRole("alert")).toHaveText(
+    "Informe um valor válido em reais.",
+  );
+
+  await minInput.fill("100,00");
+  await maxInput.fill("20,00");
+  await expect(minInput).toHaveAttribute("aria-invalid", "true");
+  await expect(maxInput).toHaveAttribute("aria-invalid", "true");
+  await expect(page.locator(".history-filters-panel").getByRole("alert")).toHaveText(
+    "O valor mínimo não pode ser maior que o máximo.",
+  );
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
+});
+
+test("EvolutionChart usa roving tabindex com 1 parada de Tab e navegação por setas", async ({ page }) => {
+  account = null;
+  const email = "roving-evolution@example.test";
+  profiles.set(
+    email,
+    new Map([
+      ["e1", { id: "e1", description: "Padaria", amount: 1500, date: "2026-03-02", category: "Café", paymentMethod: "pix" }],
+      ["e2", { id: "e2", description: "Mercado", amount: 8500, date: "2026-03-08", category: "Mercado", paymentMethod: "debit" }],
+      ["e3", { id: "e3", description: "Jantar", amount: 12000, date: "2026-03-14", category: "Alimentação", paymentMethod: "credit" }],
+    ]),
+  );
+  accountCategories.set(email, new Set(["Café", "Mercado", "Alimentação"]));
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.clock.setFixedTime(new Date(2026, 2, 15, 12));
+  await page.goto(url + "/#historico");
+  await login(page, email);
+
+  const chart = page.getByRole("region", { name: "Evolução no período" });
+  const points = chart.locator(".evolution-point");
+  await expect(points).toHaveCount(3);
+  await expect(chart.locator('.evolution-point[tabindex="0"]')).toHaveCount(1);
+  await expect(chart.locator('.evolution-point[tabindex="-1"]')).toHaveCount(2);
+
+  const activePoint = chart.locator('.evolution-point[tabindex="0"]');
+  await activePoint.focus();
+  await expect(chart.locator(".evolution-readout")).toContainText("14/03");
+
+  await page.keyboard.press("ArrowLeft");
+  await expect(points.nth(1)).toBeFocused();
+  await expect(points.nth(1)).toHaveAttribute("tabindex", "0");
+  await expect(chart.locator(".evolution-readout")).toContainText("08/03");
+
+  await page.keyboard.press("ArrowLeft");
+  await expect(points.nth(0)).toBeFocused();
+  await expect(chart.locator(".evolution-readout")).toContainText("02/03");
+
+  await page.keyboard.press("ArrowRight");
+  await expect(points.nth(1)).toBeFocused();
+  await expect(chart.locator(".evolution-readout")).toContainText("08/03");
+
+  await page.keyboard.press("End");
+  await expect(points.nth(2)).toBeFocused();
+  await page.keyboard.press("Home");
+  await expect(points.nth(0)).toBeFocused();
+
+  await page.keyboard.press("Tab");
+  await expect(chart.locator(".evolution-point:focus")).toHaveCount(0);
+});
+
+test("higiene WAI-ARIA em Início, Histórico, Editor e Ajustes (sem aria-controls órfão, aria-invalid em group ou aria-label em span)", async ({ page }) => {
+  account = null;
+  const email = "aria-hygiene@example.test";
+  profiles.set(
+    email,
+    new Map([
+      ["a1", { id: "a1", description: "Notebook", amount: 50000, date: "2026-03-01", category: "Tecnologia", paymentMethod: "credit", installmentNumber: 1, installmentTotal: 3, installmentGroup: "grp-1" }],
+      ["a2", { id: "a2", description: "Almoço", amount: 4000, date: "2026-03-02", category: "Alimentação", paymentMethod: "pix" }],
+      ["a3", { id: "a3", description: "Ônibus", amount: 600, date: "2026-03-03", category: "Transporte", paymentMethod: "cash" }],
+      ["a4", { id: "a4", description: "Livro", amount: 5000, date: "2026-03-04", category: "Educação", paymentMethod: "debit" }],
+      ["a5", { id: "a5", description: "Cinema", amount: 3500, date: "2026-03-05", category: "Lazer", paymentMethod: "pix" }],
+      ["a6", { id: "a6", description: "Farmácia", amount: 2500, date: "2026-03-06", category: "Saúde", paymentMethod: "debit" }],
+      ["a7", { id: "a7", description: "Ração", amount: 8000, date: "2026-03-07", category: "Pets", paymentMethod: "pix" }],
+    ]),
+  );
+  accountCategories.set(email, new Set(["Tecnologia", "Alimentação", "Transporte", "Educação", "Lazer", "Saúde", "Pets"]));
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.clock.setFixedTime(new Date(2026, 2, 15, 12));
+  await page.goto(url);
+  await login(page, email);
+
+  const checkAriaHygiene = async () => {
+    return page.evaluate(() => {
+      const orphanControls = Array.from(document.querySelectorAll("[aria-controls]"))
+        .filter((el) => !document.getElementById(el.getAttribute("aria-controls")))
+        .map((el) => el.getAttribute("aria-controls"));
+      const invalidGroups = document.querySelectorAll('[role="group"][aria-invalid]').length;
+      const labelledSpans = Array.from(document.querySelectorAll("span[aria-label]:not([role])")).length;
+      return { orphanControls, invalidGroups, labelledSpans };
+    });
+  };
+
+  expect(await checkAriaHygiene()).toEqual({ orphanControls: [], invalidGroups: 0, labelledSpans: 0 });
+
+  await page.getByRole("button", { name: "Alternar para gráfico de barras" }).click();
+  const outrasBar = page.locator(".bar-column", { hasText: "Outras" });
+  await expect(outrasBar).toHaveAttribute("aria-expanded", "false");
+  await expect(outrasBar).not.toHaveAttribute("aria-pressed");
+  expect(await checkAriaHygiene()).toEqual({ orphanControls: [], invalidGroups: 0, labelledSpans: 0 });
+
+  await page.getByRole("button", { name: "Histórico", exact: true }).click();
+  expect(await checkAriaHygiene()).toEqual({ orphanControls: [], invalidGroups: 0, labelledSpans: 0 });
+  await page.getByRole("button", { name: /^Filtros/ }).click();
+  await page.locator("#history-advanced-filters").getByRole("button", { name: "Pix" }).click();
+  expect(await checkAriaHygiene()).toEqual({ orphanControls: [], invalidGroups: 0, labelledSpans: 0 });
+
+  await page.getByRole("button", { name: "Ajustes" }).click();
+  expect(await checkAriaHygiene()).toEqual({ orphanControls: [], invalidGroups: 0, labelledSpans: 0 });
+
+  await page.getByRole("button", { name: "Novo gasto" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Preencher manualmente" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Confirmar gasto" }).click();
+  expect(await checkAriaHygiene()).toEqual({ orphanControls: [], invalidGroups: 0, labelledSpans: 0 });
+});
+
+test("ExpenseEditor limita chips rápidos a 4 com CategoryIcon e oferece presets 2x/3x/6x/12x", async ({ page }) => {
+  account = null;
+  const email = "editor-lote2@example.test";
+  profiles.set(email, new Map());
+  accountCategories.set(
+    email,
+    new Set(["Alimentação", "Casa", "Educação", "Lazer", "Saúde", "Transporte"]),
+  );
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.clock.setFixedTime(new Date(2026, 2, 15, 12));
+  await page.goto(url);
+  await login(page, email);
+
+  await page.getByRole("button", { name: "Novo gasto" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Preencher manualmente" }).click();
+  const editor = page.getByRole("dialog", { name: "Novo gasto" });
+
+  const quickChips = editor.locator(".editor-categories button");
+  await expect(quickChips).toHaveCount(4);
+  await expect(editor.locator(".editor-categories button svg[data-icon]")).toHaveCount(4);
+  await expect(editor.locator(".editor-categories .category-dot")).toHaveCount(0);
+
+  await editor.getByLabel("Categoria", { exact: true }).selectOption("Transporte");
+  await expect(quickChips).toHaveCount(4);
+  await expect(quickChips.first()).toContainText("Transporte");
+  await expect(quickChips.first()).toHaveAttribute("aria-pressed", "true");
+
+  await editor.getByRole("button", { name: "Crédito" }).click();
+  const presets = editor.getByRole("group", { name: "Parcelas rápidas" });
+  await expect(presets.getByRole("button")).toHaveCount(4);
+  await presets.getByRole("button", { name: "6x" }).click();
+  await expect(editor.getByLabel("Parcelas", { exact: true })).toHaveValue("6");
+  await expect(presets.getByRole("button", { name: "6x" })).toHaveAttribute("aria-pressed", "true");
+  await presets.getByRole("button", { name: "12x" }).click();
+  await expect(editor.getByLabel("Parcelas", { exact: true })).toHaveValue("12");
+  await expect(presets.getByRole("button", { name: "12x" })).toHaveAttribute("aria-pressed", "true");
+});
+
+test("CategorySettings agrupa picker de ícones e fecha com Escape ou Fechar restaurando foco", async ({ page }) => {
+  account = null;
+  const email = "picker-lote2@example.test";
+  profiles.set(email, new Map());
+  accountCategories.set(email, new Set(["Alimentação", "Casa"]));
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(url + "/#ajustes");
+  await login(page, email);
+
+  const trigger = page.getByRole("button", { name: "Alterar ícone da categoria Alimentação" });
+  await trigger.click();
+  const picker = page.getByRole("group", { name: "Escolher ícone para Alimentação" });
+  await expect(picker).toBeVisible();
+  await expect(picker.locator(".category-icon-group")).toHaveCount(5);
+  await expect(picker.locator(".category-icon-picker-current")).toContainText("Ícone:");
+
+  await picker.getByRole("button", { name: "Café e padaria" }).focus();
+  await page.keyboard.press("Escape");
+  await expect(picker).toHaveCount(0);
+  await expect(trigger).toBeFocused();
+
+  await trigger.click();
+  await expect(picker).toBeVisible();
+  await picker.getByRole("button", { name: "Fechar" }).click();
+  await expect(picker).toHaveCount(0);
+  await expect(trigger).toBeFocused();
+});
+
+test("Login com erro usa role=alert, Gastos recentes mostra corte e Ajustes oferece Seguir sistema", async ({ page }) => {
+  account = null;
+  const email = "lote2-ux@example.test";
+  profiles.set(
+    email,
+    new Map([
+      ["r1", { id: "r1", description: "Item 1", amount: 1000, date: "2026-03-15", category: "Casa", paymentMethod: "pix" }],
+      ["r2", { id: "r2", description: "Item 2", amount: 2000, date: "2026-03-14", category: "Casa", paymentMethod: "pix" }],
+      ["r3", { id: "r3", description: "Item 3", amount: 3000, date: "2026-03-13", category: "Casa", paymentMethod: "pix" }],
+      ["r4", { id: "r4", description: "Item 4", amount: 4000, date: "2026-03-12", category: "Casa", paymentMethod: "pix" }],
+      ["r5", { id: "r5", description: "Item 5", amount: 5000, date: "2026-03-11", category: "Casa", paymentMethod: "pix" }],
+    ]),
+  );
+  accountCategories.set(email, new Set(["Casa"]));
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.clock.setFixedTime(new Date(2026, 2, 15, 12));
+  await page.goto(url);
+
+  await page.route(url + "/api/login", (route) =>
+    route.fulfill({ status: 401, contentType: "application/json", body: JSON.stringify({}) }),
+  );
+  await page.getByLabel("E-mail").fill(email);
+  await page.getByLabel("Senha").fill("errada");
+  await page.getByRole("button", { name: "Entrar no Ecoa" }).click();
+  await expect(page.locator(".auth-error[role='alert']")).toBeVisible();
+  await page.unroute(url + "/api/login");
+
+  await login(page, email);
+  await expect(page.getByText("Mostrando 4 de 5 gastos")).toBeVisible();
+  await expect(page.locator(".expense-row .expense-chevron")).toHaveCount(4);
+
+  await page.getByRole("button", { name: "Ajustes" }).click();
+  await expect(page.getByRole("button", { name: "Seguir sistema" })).toHaveCount(0);
+  await page.getByRole("button", { name: "Tema escuro" }).click();
+  const followSystem = page.getByRole("button", { name: "Seguir sistema" });
+  await expect(followSystem).toBeVisible();
+  await followSystem.click();
+  await expect(followSystem).toHaveCount(0);
+  expect(await page.evaluate(() => localStorage.getItem("budgeting-theme"))).toBeNull();
 });

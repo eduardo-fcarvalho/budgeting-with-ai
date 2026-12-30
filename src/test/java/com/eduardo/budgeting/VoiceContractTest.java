@@ -11,7 +11,9 @@ import java.time.LocalDate;
 import java.util.*;
 import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
+import java.time.Duration;
 import org.junit.jupiter.api.*;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -21,6 +23,7 @@ import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.test.context.bean.override.convention.TestBean;
 import tools.jackson.databind.ObjectMapper;
 import static org.assertj.core.api.Assertions.*;
 
@@ -31,19 +34,29 @@ import static org.assertj.core.api.Assertions.*;
 @DirtiesContext
 class VoiceContractTest {
     private static final String SCHEMA = "voice_test_" + UUID.randomUUID().toString().replace("-", "");
+    private static final AtomicLong TIME = new AtomicLong();
+    private static final Duration SESSION_WINDOW = Duration.ofMinutes(10);
     private static HttpServer server;
     private static final List<RecordedRequest> requests = new CopyOnWriteArrayList<>();
     private static final String DEFAULT_DRAFT_JSON = "{\"amount\":4290,\"category\":\"Restaurantes\",\"date\":\"2026-11-22\",\"description\":\"Almoço\",\"paymentMethod\":null,\"installments\":null}";
+    private static final String DEFAULT_ICON_JSON = "{\"icon\":\"utensils\"}";
     private static final ObjectMapper PROVIDER_JSON = new ObjectMapper();
     private static final AtomicBoolean failExtraction = new AtomicBoolean();
+    private static final AtomicBoolean failIcon = new AtomicBoolean();
     private static final AtomicBoolean omitUsage = new AtomicBoolean();
     private static final AtomicReference<String> extractionPayload = new AtomicReference<>(DEFAULT_DRAFT_JSON);
+    private static final AtomicReference<String> iconPayload = new AtomicReference<>(DEFAULT_ICON_JSON);
     @LocalServerPort int port;
     @Autowired JdbcClient db;
     @Autowired PasswordEncoder encoder;
     @Autowired ObjectMapper json;
     @Autowired Voice voice;
     @Autowired VoiceBudget budget;
+    @TestBean AuthRateLimit authRateLimit;
+
+    static AuthRateLimit authRateLimit() {
+        return new AuthRateLimit("", TIME::get);
+    }
 
     record RecordedRequest(String path, String body) {}
 
@@ -57,11 +70,12 @@ class VoiceContractTest {
             String body = new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
             requests.add(new RecordedRequest(path, body));
             boolean transcription = path.contains("gemini-3.5-transcribe");
-            boolean failure = !transcription && failExtraction.get();
+            boolean iconRequest = !transcription && body.contains("\"icon\"");
+            boolean failure = iconRequest ? failIcon.get() : (!transcription && failExtraction.get());
             String usageJson = omitUsage.get() ? "" : transcription
                     ? ",\"usageMetadata\":{\"promptTokenCount\":1000,\"candidatesTokenCount\":20,\"totalTokenCount\":1020}"
                     : ",\"usageMetadata\":{\"promptTokenCount\":100,\"candidatesTokenCount\":50,\"totalTokenCount\":150}";
-            String escapedPayload = PROVIDER_JSON.writeValueAsString(extractionPayload.get());
+            String escapedPayload = PROVIDER_JSON.writeValueAsString(iconRequest ? iconPayload.get() : extractionPayload.get());
             String response = failure ? "{\"error\":{\"code\":502,\"message\":\"upstream failure\"}}" : transcription
                     ? "{\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"Ontem paguei 42,90 no restaurante\"}]},\"finishReason\":\"STOP\"}],\"modelVersion\":\"gemini-3.5-transcribe\"" + usageJson + "}"
                     : "{\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"text\":" + escapedPayload + "}]},\"finishReason\":\"STOP\"}],\"modelVersion\":\"gemini-3.5-flash-lite\"" + usageJson + "}";
@@ -85,10 +99,13 @@ class VoiceContractTest {
     }
 
     @BeforeEach void resetProvider() {
+        TIME.addAndGet(SESSION_WINDOW.toNanos());
         requests.clear();
         failExtraction.set(false);
+        failIcon.set(false);
         omitUsage.set(false);
         extractionPayload.set(DEFAULT_DRAFT_JSON);
+        iconPayload.set(DEFAULT_ICON_JSON);
     }
 
     @AfterEach void clearBudget() {
@@ -242,9 +259,51 @@ class VoiceContractTest {
         var result = json.readTree(response.body());
         assertThat(result.get("amount").asLong()).isEqualTo(4290);
         assertThat(result.get("category").asString()).isEqualTo("Restaurantes");
-        assertThat(requests).hasSize(4);
+        assertThat(requests).hasSize(5);
         assertThat(browser.read("/api/expenses")).isEqualTo("[]");
-        assertThat(browser.read("/api/categories")).isEqualTo("[\"Restaurantes\"]");
+        var categories = json.readTree(browser.read("/api/categories"));
+        assertThat(categories.size()).isEqualTo(1);
+        assertThat(categories.get(0).get("name").asString()).isEqualTo("Restaurantes");
+        assertThat(categories.get(0).get("icon").asString()).isEqualTo("utensils");
+    }
+
+    @Test void categoryCreationUsesAiIconUnderBudgetAndFallsBackSafely() throws Exception {
+        var browser = login();
+        iconPayload.set("{\"icon\":\"coffee\"}");
+        var aiChosen = browser.request("POST", "/api/categories", "application/json",
+                json.writeValueAsString(new Expenses.CategoryInput("Lanchinho da tarde")), null);
+        assertThat(aiChosen.statusCode()).isEqualTo(201);
+        assertThat(json.readTree(aiChosen.body()).get("icon").asString()).isEqualTo("coffee");
+        assertThat(requests).hasSize(1);
+        var iconReqJson = json.readTree(requests.get(0).body());
+        assertThat(iconReqJson.at("/generationConfig/responseJsonSchema/properties/icon/enum")).hasSize(30);
+        assertThat(iconReqJson.at("/generationConfig/thinkingConfig/thinkingLevel").asString()).isEqualTo("MINIMAL");
+        assertThat(db.sql("select micro_usd from voice_budget").query(Integer.class).single()).isEqualTo(155);
+
+        // Explicit icon skips AI completely.
+        var explicit = browser.request("POST", "/api/categories", "application/json",
+                json.writeValueAsString(new Expenses.CategoryInput("Personalizada", "paw")), null);
+        assertThat(explicit.statusCode()).isEqualTo(201);
+        assertThat(json.readTree(explicit.body()).get("icon").asString()).isEqualTo("paw");
+        assertThat(requests).hasSize(1);
+
+        // Provider failure never blocks category creation and keeps deterministic fallback.
+        failIcon.set(true);
+        var failedAi = browser.request("POST", "/api/categories", "application/json",
+                json.writeValueAsString(new Expenses.CategoryInput("Farmácia")), null);
+        assertThat(failedAi.statusCode()).isEqualTo(201);
+        assertThat(json.readTree(failedAi.body()).get("icon").asString()).isEqualTo("pill");
+        assertThat(requests).hasSize(2);
+
+        // Exhausted budget skips AI completely and keeps deterministic fallback.
+        failIcon.set(false);
+        db.sql("delete from " + SCHEMA + ".voice_budget").update();
+        budget.reserve(5_000_000);
+        var capped = browser.request("POST", "/api/categories", "application/json",
+                json.writeValueAsString(new Expenses.CategoryInput("Uber")), null);
+        assertThat(capped.statusCode()).isEqualTo(201);
+        assertThat(json.readTree(capped.body()).get("icon").asString()).isEqualTo("car");
+        assertThat(requests).hasSize(2);
     }
 
     @Test void draftCategoryMatchesCaseInsensitivelyOrFallsBackToNull() {

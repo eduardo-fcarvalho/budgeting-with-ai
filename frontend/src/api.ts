@@ -18,6 +18,7 @@ export class HttpError extends Error {
       "category-already-exists": "Essa categoria pessoal já existe.",
       "category-in-use": "Não é possível excluir uma categoria pessoal que possui gastos.",
       "category-not-found": "Selecione uma categoria pessoal cadastrada.",
+      "invalid-category-icon": "Selecione um ícone válido para a categoria.",
       "invite-invalid": "Este link de convite é inválido, expirou ou já foi usado.",
       "email-already-exists": "Já existe uma conta cadastrada com este e-mail.",
       "invalid-email": "Informe um e-mail válido.",

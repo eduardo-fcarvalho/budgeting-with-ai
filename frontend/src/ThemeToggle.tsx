@@ -23,17 +23,28 @@ function currentTheme(): Theme {
 
 function applyTheme(theme: Theme) {
   document.documentElement.dataset.theme = theme;
+  document
+    .querySelector('meta[name="theme-color"]')
+    ?.setAttribute("content", theme === "dark" ? "#000000" : "#f4f4f6");
   return theme;
 }
 
 applyTheme(currentTheme());
 
-export function ThemeToggle() {
+export function ThemeToggle({
+  allowSystemReset = false,
+}: {
+  allowSystemReset?: boolean;
+} = {}) {
   const [theme, setTheme] = useState(currentTheme);
+  const [manual, setManual] = useState(() => chosenTheme !== null);
   const dark = theme === "dark";
 
   useEffect(() => {
-    const update = () => setTheme(applyTheme(currentTheme()));
+    const update = () => {
+      setManual(chosenTheme !== null);
+      setTheme(applyTheme(currentTheme()));
+    };
     update();
     systemTheme.addEventListener("change", update);
     return () => systemTheme.removeEventListener("change", update);
@@ -41,6 +52,7 @@ export function ThemeToggle() {
 
   function toggle() {
     chosenTheme = dark ? "light" : "dark";
+    setManual(true);
     setTheme(applyTheme(chosenTheme));
     try {
       localStorage.setItem(themeKey, chosenTheme);
@@ -49,7 +61,18 @@ export function ThemeToggle() {
     }
   }
 
-  return (
+  function resetToSystem() {
+    chosenTheme = null;
+    setManual(false);
+    setTheme(applyTheme(currentTheme()));
+    try {
+      localStorage.removeItem(themeKey);
+    } catch {
+      // Ignore storage errors when returning to system preference.
+    }
+  }
+
+  const toggleButton = (
     <button
       type="button"
       className="text theme-toggle"
@@ -60,5 +83,18 @@ export function ThemeToggle() {
     >
       <Icon name={dark ? "sun" : "moon"} />
     </button>
+  );
+
+  if (!allowSystemReset) return toggleButton;
+
+  return (
+    <div className="theme-controls">
+      {manual && (
+        <button type="button" className="text" onClick={resetToSystem}>
+          Seguir sistema
+        </button>
+      )}
+      {toggleButton}
+    </div>
   );
 }

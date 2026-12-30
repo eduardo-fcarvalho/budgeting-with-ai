@@ -11,3 +11,14 @@ O atalho do manifesto conserva a URL de gravação, que abre o modo de voz.
 O comando na própria tela inicia a captura, inclusive com permissão já
 concedida. O limite, a interpretação e a confirmação continuam no fluxo
 existente. [BG-07](https://github.com/eduardo-fcarvalho/budgeting-with-ai/issues/7)
+
+## Atualização na Issue #54
+
+No redesenho da PWA ([Issue #54](https://github.com/eduardo-fcarvalho/budgeting-with-ai/issues/54),
+[DESIGN.md](../../DESIGN.md)), a aba redundante **Análises** foi consolidada
+em **Início** (resumo do período + gráfico por categoria) e **Histórico**
+(gráfico de evolução + filtros + extrato completo). A navegação fixa passou a
+três destinos (**Início** `""`, **Histórico** `#historico` e **Ajustes**
+`#ajustes`), acompanhados do botão principal de captura por voz em um toque
+(FAB circular no celular e ação pílula na barra lateral do desktop). O
+fragmento legado `#analises` redireciona para **Início**.

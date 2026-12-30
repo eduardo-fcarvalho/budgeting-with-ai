@@ -110,6 +110,15 @@ class DiaryTest {
                 .isEqualTo(201);
     }
 
+    private List<String> categoryNames(String body) {
+        var tree = json.readTree(body);
+        var names = new ArrayList<String>();
+        for (int i = 0; i < tree.size(); i++) {
+            names.add(tree.get(i).get("name").asString());
+        }
+        return names;
+    }
+
     private static String encodePath(String segment) {
         return URLEncoder.encode(segment, StandardCharsets.UTF_8).replace("+", "%20");
     }
@@ -270,7 +279,7 @@ class DiaryTest {
         assertThat(expenses.size()).isEqualTo(1);
         assertThat(expenses.get(0).get("amount").asLong()).isEqualTo(4290);
         assertThat(expenses.get(0).get("category").asString()).isEqualTo("Mercado");
-        assertThat(browser.read("/api/categories")).isEqualTo("[\"Mercado\",\"Outro\"]");
+        assertThat(categoryNames(browser.read("/api/categories"))).containsExactly("Mercado", "Outro");
     }
 
     @Test void manualCategoryCreationValidationConflictAndAccountIsolation() throws Exception {
@@ -280,7 +289,9 @@ class DiaryTest {
         var created = a.request("POST", "/api/categories", "application/json",
                 json.writeValueAsString(new Expenses.CategoryInput("  Restaurantes  ")), null);
         assertThat(created.statusCode()).isEqualTo(201);
-        assertThat(json.readTree(created.body()).get("name").asString()).isEqualTo("Restaurantes");
+        var createdBody = json.readTree(created.body());
+        assertThat(createdBody.get("name").asString()).isEqualTo("Restaurantes");
+        assertThat(createdBody.get("icon").asString()).isEqualTo("utensils");
 
         for (String duplicate : List.of("restaurantes", "  RESTAURANTES  ")) {
             var res = a.request("POST", "/api/categories", "application/json",
@@ -296,8 +307,55 @@ class DiaryTest {
 
         createCategory(b, "Restaurantes");
         createCategory(b, "Farmácia");
-        assertThat(a.read("/api/categories")).isEqualTo("[\"Restaurantes\"]");
-        assertThat(b.read("/api/categories")).isEqualTo("[\"Farmácia\",\"Restaurantes\"]");
+        assertThat(categoryNames(a.read("/api/categories"))).containsExactly("Restaurantes");
+        assertThat(categoryNames(b.read("/api/categories"))).containsExactly("Farmácia", "Restaurantes");
+    }
+
+    @Test void categoryIconsSupportDeterministicFallbackManualUpdateValidationAndIsolation() throws Exception {
+        UUID first = UUID.randomUUID();
+        UUID second = UUID.randomUUID();
+        var a = login(first);
+        var b = login(second);
+
+        // Legacy category with NULL icon in DB resolves deterministically on GET.
+        db.sql("insert into category(owner, name) values(?, ?)").params(first, "Mercado").update();
+        db.sql("insert into category(owner, name) values(?, ?)").params(first, "Categoria Sem Regra").update();
+        var initial = json.readTree(a.read("/api/categories"));
+        assertThat(initial.size()).isEqualTo(2);
+        assertThat(initial.get(0).get("name").asString()).isEqualTo("Categoria Sem Regra");
+        assertThat(initial.get(0).get("icon").asString()).isEqualTo("tag");
+        assertThat(initial.get(1).get("name").asString()).isEqualTo("Mercado");
+        assertThat(initial.get(1).get("icon").asString()).isEqualTo("cart");
+
+        var explicit = a.request("POST", "/api/categories", "application/json",
+                json.writeValueAsString(new Expenses.CategoryInput("Café da manhã", "coffee")), null);
+        assertThat(explicit.statusCode()).isEqualTo(201);
+        assertThat(json.readTree(explicit.body()).get("icon").asString()).isEqualTo("coffee");
+
+        var invalidCreate = a.request("POST", "/api/categories", "application/json",
+                json.writeValueAsString(new Expenses.CategoryInput("Inválida", "rocket")), null);
+        assertThat(invalidCreate.statusCode()).isEqualTo(400);
+        assertThat(invalidCreate.headers().firstValue("X-Budgeting-Error")).contains("invalid-category-icon");
+
+        var updated = a.request("PUT", "/api/categories/" + encodePath("Café da manhã"), "application/json",
+                json.writeValueAsString(new Expenses.CategoryIconInput("utensils")), null);
+        assertThat(updated.statusCode()).isEqualTo(200);
+        assertThat(json.readTree(updated.body()).get("name").asString()).isEqualTo("Café da manhã");
+        assertThat(json.readTree(updated.body()).get("icon").asString()).isEqualTo("utensils");
+
+        var invalidUpdate = a.request("PUT", "/api/categories/Mercado", "application/json",
+                json.writeValueAsString(new Expenses.CategoryIconInput("nao-existe")), null);
+        assertThat(invalidUpdate.statusCode()).isEqualTo(400);
+        assertThat(invalidUpdate.headers().firstValue("X-Budgeting-Error")).contains("invalid-category-icon");
+
+        assertThat(a.request("PUT", "/api/categories/Inexistente", "application/json",
+                json.writeValueAsString(new Expenses.CategoryIconInput("book")), null).statusCode()).isEqualTo(404);
+        assertThat(b.request("PUT", "/api/categories/Mercado", "application/json",
+                json.writeValueAsString(new Expenses.CategoryIconInput("book")), null).statusCode()).isEqualTo(404);
+        var mismatch = a.request("PUT", "/api/categories/Mercado", "application/json",
+                json.writeValueAsString(new Expenses.CategoryIconInput("book")), second.toString());
+        assertThat(mismatch.statusCode()).isEqualTo(409);
+        assertThat(mismatch.headers().firstValue("X-Budgeting-Error")).contains("account-mismatch");
     }
 
     @Test void deletingCategoriesHandlesUnusedInUseNotFoundIsolationAndEncoding() throws Exception {
@@ -320,11 +378,11 @@ class DiaryTest {
                 .isEqualTo(404);
         assertThat(a.request("DELETE", "/api/categories/Viagem", "application/json", "", null).statusCode())
                 .isEqualTo(404);
-        assertThat(b.read("/api/categories")).isEqualTo("[\"Viagem\"]");
+        assertThat(categoryNames(b.read("/api/categories"))).containsExactly("Viagem");
 
         assertThat(a.request("DELETE", "/api/categories/" + encodePath("Saúde e Lazer"), "application/json", "", null)
                 .statusCode()).isEqualTo(204);
-        assertThat(a.read("/api/categories")).isEqualTo("[\"Mercado\"]");
+        assertThat(categoryNames(a.read("/api/categories"))).containsExactly("Mercado");
 
         assertThat(a.request("DELETE", "/api/expenses/" + expenseId, "application/json", "", null).statusCode())
                 .isEqualTo(204);

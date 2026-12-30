@@ -96,6 +96,8 @@ fi
 pg budgeting psql -X -q -v ON_ERROR_STOP=1 <<'SQL'
 insert into category (owner, name)
 values ('10000000-0000-4000-8000-000000000001', 'Mercado');
+insert into category (owner, name, icon)
+values ('10000000-0000-4000-8000-000000000001', 'Restaurantes', 'utensils');
 insert into expense (owner, id, description, amount, date, category_key)
 values ('10000000-0000-4000-8000-000000000001', '20000000-0000-4000-8000-000000000001',
         'Gasto legado fictício', 4290, '2026-11-23', 'mercado');
@@ -148,6 +150,10 @@ begin
               and ((e.installment_number=1 and e.amount=5000 and e.date='2026-11-23')
                    or (e.installment_number=2 and e.amount=5000 and e.date='2026-12-23'))) <> 2
     then raise exception 'Parcelamento divergiu após restaurar'; end if;
+    if not exists (
+        select 1 from category
+        where owner='10000000-0000-4000-8000-000000000001' and name='Restaurantes' and icon='utensils'
+    ) then raise exception 'Ícone de categoria divergiu após restaurar'; end if;
     if exists (select 1 from spring_session) or exists (select 1 from spring_session_attributes)
     then raise exception 'A restauração recuperou sessões antigas'; end if;
     if exists (select 1 from invite)

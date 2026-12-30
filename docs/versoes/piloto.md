@@ -7,6 +7,21 @@ na avaliação local. O uso da PWA nos dois celulares ainda precisa ser validado
 
 ## Entregue
 
+- Redesenho da interface **Ecoa** ("A Caderneta Cobalto", [DESIGN.md](../../DESIGN.md), [Issue #54](https://github.com/eduardo-fcarvalho/budgeting-with-ai/issues/54)):
+  paleta neutra de alto contraste WCAG AA (claro e escuro) com acento Cobalto (`#494fdf`),
+  navegação consolidada em 3 abas (**Início**, **Histórico** e **Ajustes**) + FAB circular de microfone
+  que abre direto a captura por voz em 1 toque (com alternativa manual discreta, entrada direta manual quando
+  a voz está desativada e modo somente leitura offline), ocultação do selo `Online` quando conectado, gráficos SVG interativos
+  (Donut/Barras por categoria com agrupamento top 5 + `Outras`, e Evolução em linhas e pontos no Histórico),
+  extrato em cartão único com subtotal diário e expansão por toque, filtros de categoria com quebra de linha
+  (`Todas` + 3 + `Ver mais (+N)`) e gaveta recolhível de filtros avançados, confirmação explícita ao sair
+  e bloco recolhido **Sobre o Ecoa** em **Ajustes** — tudo sem `style` inline (CSP `style-src 'self'`).
+- Ícones vetoriais locais nas categorias pessoais (`V6__category_icon.sql`, catálogo offline de 30 ícones):
+  `GET /api/categories` retorna `{name, icon}` com fallback determinístico para categorias antigas,
+  `POST /api/categories` usa Gemini Flash-Lite dentro do `VoiceBudget` mensal compartilhado para escolher o
+  ícone automaticamente (sem bloquear o cadastro em caso de indisponibilidade ou teto atingido) e
+  `PUT /api/categories/{name}` permite troca manual em **Ajustes**.
+  [ADR 0010](../adr/0010-icones-de-categoria.md) · [Issue #54](https://github.com/eduardo-fcarvalho/budgeting-with-ai/issues/54)
 - Identidade visual **Ecoa** na PWA (`manifest.webmanifest`, `index.html`, cabeçalho `Brand`, tela inicial e login)
   com novos ícones `icon-192.png` e `icon-512.png` (recibo minimalista com onda de voz em `#173E36` e `#DCF39B`).
   [Issue #52](https://github.com/eduardo-fcarvalho/budgeting-with-ai/issues/52)
@@ -113,8 +128,8 @@ independentes. [Cabeçalhos do Fly Proxy](https://docs.fly.io/networking/request
 | Verificação | O que cobre |
 | --- | --- |
 | Guardrails | Regras dos hooks e proteção das migrações Flyway existentes na base do PR. |
-| API | Sessões e isolamento (incluindo cookie `Max-Age=7776000`), convites temporários (`POST /api/invites/redeem` com CSRF e cota), cabeçalhos HTTP de segurança (`CSP`, `HSTS` quando `COOKIE_SECURE=true`, `Referrer-Policy`, `Permissions-Policy`, `X-Frame-Options`), cadastro e exclusão manual de categorias pessoais (`409` duplicada/em uso e `400` inexistente em gastos), filtros SQL em `GET /api/expenses` (incluindo `paymentMethod`), forma de pagamento obrigatória (`pix`, `credit`, `debit`, `cash`) em `POST`/`PUT /api/expenses` e `POST /api/expenses/installments` (`400 installments-require-credit`), parcelamento mensal (`POST /api/expenses/installments` com divisão de centavos, idempotência e `409 expense-retry-conflict`, conversão via `PUT /api/expenses/{id}/installments` reaproveitando o `id` original como parcela `1`, `DELETE /api/expenses/installments/{groupId}`, edição individual preservando metadados do grupo e isolamento por titular), cotas públicas de login e sessão, checagem de prontidão (`/readyz` com `200`, `503` sem PostgreSQL e `401` em `HEAD`), limites de gastos em centavos, repetição e rollback, contrato de voz restrito a categorias pessoais cadastradas com extração opcional de `paymentMethod` e `installments` (`2..48`) em provedor simulado e reserva concorrente no PostgreSQL. |
-| PWA | Tela **Criar conta** aberta por `#convite=<token>` (com limpeza do fragmento da barra de endereços), gestão de categorias pessoais em **Ajustes**, instalação da PWA (**Adicionar à tela inicial** em **Ajustes** e na barra lateral desktop com prompt nativo, instruções iOS e ocultação em modo standalone), seleção estrita no editor manual e em rascunhos de voz, seletor de forma de pagamento com reconhecimento automático na descrição e exibição condicional de parcelas apenas no crédito, criação e conferência de parcelamento mensal (edição individual preservando o grupo e exclusão de uma parcela ou do parcelamento inteiro), modo manual quando a voz está desativada (Início, **Novo gasto**, editor e atalho sem microfone), valores e períodos, edição e rascunhos, consulta offline e recuperação após falhas HTTP ou limite de sessão, logout e revogação de sessão na reconexão ou com falha na limpeza local. |
+| API | Sessões e isolamento (incluindo cookie `Max-Age=7776000`), convites temporários (`POST /api/invites/redeem` com CSRF e cota), cabeçalhos HTTP de segurança (`CSP`, `HSTS` quando `COOKIE_SECURE=true`, `Referrer-Policy`, `Permissions-Policy`, `X-Frame-Options`), cadastro, atualização de ícone e exclusão manual de categorias pessoais (`GET/POST/PUT/DELETE /api/categories`, `409` duplicada/em uso, `400 invalid-category-icon` e `400` inexistente em gastos, escolha automática de ícone por IA sob `VoiceBudget` com fallback determinístico e cobertura de `X-Account-ID` em `/api/categories/**`), filtros SQL em `GET /api/expenses` (incluindo `paymentMethod`), forma de pagamento obrigatória (`pix`, `credit`, `debit`, `cash`) em `POST`/`PUT /api/expenses` e `POST /api/expenses/installments` (`400 installments-require-credit`), parcelamento mensal (`POST /api/expenses/installments` com divisão de centavos, idempotência e `409 expense-retry-conflict`, conversão via `PUT /api/expenses/{id}/installments` reaproveitando o `id` original como parcela `1`, `DELETE /api/expenses/installments/{groupId}`, edição individual preservando metadados do grupo e isolamento por titular), cotas públicas de login e sessão, checagem de prontidão (`/readyz` com `200`, `503` sem PostgreSQL e `401` em `HEAD`), limites de gastos em centavos, repetição e rollback, contrato de voz restrito a categorias pessoais cadastradas com extração opcional de `paymentMethod` e `installments` (`2..48`) em provedor simulado e reserva concorrente no PostgreSQL. |
+| PWA | Tela **Criar conta** aberta por `#convite=<token>` (com limpeza do fragmento da barra de endereços), navegação em 3 abas (**Início**, **Histórico**, **Ajustes**) com FAB Cobalto de microfone em 1 toque e selo `Online` oculto quando conectado, gráficos SVG interativos (Donut/Barras por categoria e Evolução em linhas/pontos com teclado), extrato com subtotal diário e expansão por toque, filtros de categoria com `Ver mais (+N)`, gaveta recolhível **Filtros** e `Limpar filtros`, gestão de categorias pessoais com ícones SVG locais e seletor manual em **Ajustes** (zero `style` inline no DOM), bloco **Sobre o Ecoa**, confirmação explícita de saída (inclusive offline), instalação da PWA (**Adicionar à tela inicial** em **Ajustes** e na barra lateral desktop com prompt nativo, instruções iOS e ocultação em modo standalone), seleção estrita no editor manual e em rascunhos de voz, seletor de forma de pagamento com reconhecimento automático na descrição e exibição condicional de parcelas apenas no crédito, criação e conferência de parcelamento mensal (edição individual preservando o grupo e exclusão de uma parcela ou do parcelamento inteiro), modo manual quando a voz está desativada (Início, **Novo gasto**, editor e atalho sem microfone), valores e períodos, edição e rascunhos, consulta offline e recuperação após falhas HTTP ou limite de sessão, logout e revogação de sessão na reconexão ou com falha na limpeza local. |
 | Imagem | Login, criação manual de categoria pessoal e registro de gasto persistidos, zero violações de CSP, consulta offline e troca de conta no mesmo navegador com a aplicação empacotada. A checagem de prontidão `/readyz` acompanha a disponibilidade do PostgreSQL durante a pausa e a recuperação do banco. |
 | Recuperação sob demanda | Backup de dados fictícios, restauração em banco vazio, exclusão das sessões e dos convites (`invite`) e teto de voz esgotado no mês UTC. |
 
@@ -125,12 +140,13 @@ antes da publicação. O ensaio pago de voz continua manual.
 
 ## Interface e análise por categoria
 
-- As categorias pessoais são listadas, criadas e excluídas (quando sem gastos) na aba **Ajustes**.
-- O botão central no celular oferece registro manual e por voz. O editor exige escolher uma categoria pessoal
+- As categorias pessoais são listadas, criadas (com ícone SVG escolhido pela IA ou fallback local), ajustadas manualmente quanto ao ícone e excluídas (quando sem gastos) na aba **Ajustes**.
+- A navegação é composta por três abas (**Início**, **Histórico** e **Ajustes**) e pelo botão principal Cobalto de microfone (**Novo gasto**), que abre diretamente a captura por voz em um toque (com alternativa discreta **Preencher manualmente**, entrada direta manual quando a voz está desativada e consulta somente leitura quando offline). O editor exige escolher uma categoria pessoal
   cadastrada (por seletor ou atalhos); sem categorias pessoais, orienta e leva a **Ajustes** (**Gerenciar categorias**),
   e rascunhos de voz sem categoria correspondente retornam `null` para escolha manual antes de confirmar.
-  [Sistema visual do BG-07](../../design-system/budgeting-with-ai/MASTER.md) ·
-  [ADR 0006](../adr/0006-categorias-manuais-e-filtros.md) · [Issue #31](https://github.com/eduardo-fcarvalho/budgeting-with-ai/issues/31)
+  [Design System do Ecoa](../../DESIGN.md) ·
+  [ADR 0006](../adr/0006-categorias-manuais-e-filtros.md) ·
+  [ADR 0010](../adr/0010-icones-de-categoria.md) · [Issue #54](https://github.com/eduardo-fcarvalho/budgeting-with-ai/issues/54)
 - O resumo começa no mês corrente. Os períodos diário, semanal, mensal e anual controlam os totais
   por categoria e o histórico. A semana começa na segunda-feira. Selecionar uma categoria no painel
   filtra o histórico.

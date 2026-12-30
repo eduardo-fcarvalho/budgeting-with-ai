@@ -3,9 +3,22 @@ import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from "re
 import { message } from "./api";
 import { AppShell, Brand, type Screen } from "./AppShell";
 import { Breakdown } from "./Breakdown";
+import { CategoryIcon, resolveCategoryIcon } from "./categoryIcons";
 import { CategorySettings } from "./CategorySettings";
-import { localDate, periodBounds, periodRows, totals, type Expense, type Period } from "./domain";
-import { ExpenseEditor, voiceDisabledNotice } from "./ExpenseEditor";
+import {
+  cents,
+  filterHistoryExpenses,
+  localDate,
+  paymentMethods,
+  periodBounds,
+  periodRows,
+  totals,
+  type Expense,
+  type PaymentMethod,
+  type Period,
+} from "./domain";
+import { EvolutionChart } from "./EvolutionChart";
+import { ExpenseEditor } from "./ExpenseEditor";
 import { ExpenseHistory } from "./ExpenseHistory";
 import { Icon } from "./Icon";
 import { Overview, PeriodControls, periodName } from "./Overview";
@@ -62,14 +75,17 @@ function Login({ diary }: { diary: Diary }) {
             />
           </label>
           <button type="submit" className="primary" disabled={diary.busy}>
-            Entrar no Ecoa
+            {diary.busy ? "Entrando…" : "Entrar no Ecoa"}
           </button>
         </form>
-        {(error || diary.notice) && (
-          <p role="status">{error || diary.notice}</p>
+        {error && (
+          <p className="auth-error" role="alert">{error}</p>
+        )}
+        {diary.notice && (
+          <p role="status">{diary.notice}</p>
         )}
         {!diary.online && !diary.busy && (
-          <button className="text" onClick={() => {
+          <button type="button" className="text" onClick={() => {
             setError("");
             void diary.refresh();
           }}>
@@ -84,66 +100,18 @@ function Login({ diary }: { diary: Diary }) {
 const screenHash = {
   home: "",
   history: "#historico",
-  analytics: "#analises",
   settings: "#ajustes",
 } as const;
 
 const screenTitle = {
-  home: "Início",
+  home: "Meus gastos",
   history: "Histórico",
-  analytics: "Análises",
   settings: "Ajustes",
 } as const;
 
 function currentScreen(): Screen {
   const screens = Object.keys(screenHash) as Screen[];
   return screens.find((screen) => screenHash[screen] === location.hash) ?? "home";
-}
-
-function ExpenseChoices({
-  choose,
-  close,
-  available,
-}: {
-  choose: (mode: OpenEditor["mode"]) => void;
-  close: () => void;
-  available: boolean;
-}) {
-  const modal = useRef<HTMLDialogElement>(null);
-  useLayoutEffect(() => {
-    const dialog = modal.current!;
-    dialog.showModal();
-    return () => dialog.close();
-  }, []);
-
-  return (
-    <dialog
-      ref={modal}
-      className="choice-sheet"
-      aria-labelledby="choice-title"
-      onCancel={(event) => {
-        event.preventDefault();
-        close();
-      }}
-    >
-      <div className="heading">
-        <h2 id="choice-title">Novo gasto</h2>
-        <button type="button" className="text icon-control" aria-label="Fechar" onClick={close}>
-          <Icon name="close" />
-        </button>
-      </div>
-      <button type="button" className="choice-option" onClick={() => choose("manual")} disabled={!available} autoFocus>
-        <span className="choice-icon"><Icon name="keyboard" /></span>
-        <span>Preencher manualmente</span>
-        <Icon name="chevronRight" />
-      </button>
-      <button type="button" className="choice-option" onClick={() => choose("voice")} disabled={!available}>
-        <span className="choice-icon voice-choice"><Icon name="mic" /></span>
-        <span>Registrar por voz</span>
-        <Icon name="chevronRight" />
-      </button>
-    </dialog>
-  );
 }
 
 function InstallInstructions({ close }: { close: () => void }) {
@@ -185,13 +153,21 @@ function Book({ diary }: { diary: Diary }) {
   const [period, setPeriod] = useState<Period>("month");
   const [date, setDate] = useState(localDate);
   const [homeCategory, setHomeCategory] = useState<string | null>(null);
-  const [historyCategory, setHistoryCategory] = useState<string | null>(null);
-  const [choosing, setChoosing] = useState(false);
+  const [historySearch, setHistorySearch] = useState("");
+  const [historyCategories, setHistoryCategories] = useState<string[]>([]);
+  const [historyPayment, setHistoryPayment] = useState<PaymentMethod | "all">("all");
+  const [historyInstallment, setHistoryInstallment] = useState<"all" | "single" | "installment">("all");
+  const [historyMin, setHistoryMin] = useState("");
+  const [historyMax, setHistoryMax] = useState("");
+  const [showAllCategories, setShowAllCategories] = useState(false);
+  const [filtersOpen, setFiltersOpen] = useState(false);
   const [installHelp, setInstallHelp] = useState(false);
   const [editor, setEditor] = useState<OpenEditor | null>(null);
   const [notice, setNotice] = useState<{ text: string; date?: string } | null>(null);
   const [historyRevision, setHistoryRevision] = useState(0);
+  const [confirmSignOut, setConfirmSignOut] = useState(false);
   const restoreTo = useRef<HTMLElement | null>(null);
+  const restoreSignOutFocus = useRef(false);
   const moveFocus = useRef(false);
   const recentHeading = useRef<HTMLHeadingElement>(null);
   const installPrompt = useInstallPrompt();
@@ -202,10 +178,6 @@ function Book({ diary }: { diary: Diary }) {
     if (!busy && consumeVoiceShortcut())
       setEditor({ expense: null, mode: "voice" });
   }, [busy]);
-
-  useEffect(() => {
-    if (voiceDisabled && choosing) setChoosing(false);
-  }, [voiceDisabled, choosing]);
 
   useEffect(() => {
     if (!installPrompt.canInstall && installHelp) setInstallHelp(false);
@@ -222,6 +194,10 @@ function Book({ diary }: { diary: Diary }) {
     return () => removeEventListener("hashchange", onHashChange);
   }, [screen]);
 
+  useEffect(() => {
+    if (screen !== "settings" && confirmSignOut) setConfirmSignOut(false);
+  }, [screen, confirmSignOut]);
+
   useLayoutEffect(() => {
     if (moveFocus.current) {
       moveFocus.current = false;
@@ -231,12 +207,12 @@ function Book({ diary }: { diary: Diary }) {
   }, [screen]);
 
   useLayoutEffect(() => {
-    if (choosing || editor || installHelp || !restoreTo.current) return;
+    if (editor || installHelp || !restoreTo.current) return;
     if (restoreTo.current.isConnected && !restoreTo.current.matches(":disabled"))
       restoreTo.current.focus({ preventScroll: true });
     else document.getElementById("diario")?.focus({ preventScroll: true });
     restoreTo.current = null;
-  }, [choosing, editor, installHelp]);
+  }, [editor, installHelp]);
 
   async function handleInstall() {
     const trigger = document.activeElement as HTMLElement | null;
@@ -255,10 +231,26 @@ function Book({ diary }: { diary: Diary }) {
   }
 
   function openEditor(mode: OpenEditor["mode"], expense: Expense | null = null) {
-    if (!choosing) restoreTo.current = document.activeElement as HTMLElement | null;
-    setChoosing(false);
+    restoreTo.current = document.activeElement as HTMLElement | null;
     setNotice(null);
     setEditor({ expense, mode });
+  }
+
+  function clearHistoryFilters() {
+    setHistorySearch("");
+    setHistoryCategories([]);
+    setHistoryPayment("all");
+    setHistoryInstallment("all");
+    setHistoryMin("");
+    setHistoryMax("");
+  }
+
+  function toggleHistoryCategory(category: string) {
+    setHistoryCategories((current) =>
+      current.includes(category)
+        ? current.filter((item) => item !== category)
+        : [...current, category],
+    );
   }
 
   function changePeriod(nextPeriod: Period, nextDate: string) {
@@ -266,11 +258,16 @@ function Book({ diary }: { diary: Diary }) {
     setPeriod(nextPeriod);
     setDate(nextDate);
     setHomeCategory(null);
-    setHistoryCategory(null);
+    clearHistoryFilters();
   }
 
   function openHistory(category: string | null) {
-    setHistoryCategory(category);
+    setHistorySearch("");
+    setHistoryCategories(category ? [category] : []);
+    setHistoryPayment("all");
+    setHistoryInstallment("all");
+    setHistoryMin("");
+    setHistoryMax("");
     navigate("history");
   }
 
@@ -314,10 +311,75 @@ function Book({ diary }: { diary: Diary }) {
     }
   }
   const rows = periodRows(expenses, period, date);
+  const historyMinTrimmed = historyMin.trim();
+  const historyMaxTrimmed = historyMax.trim();
+  const minAmountCents = historyMinTrimmed ? cents(historyMinTrimmed) : null;
+  const maxAmountCents = historyMaxTrimmed ? cents(historyMaxTrimmed) : null;
+  const minAmountInvalid = Boolean(historyMinTrimmed && minAmountCents === null);
+  const maxAmountInvalid = Boolean(historyMaxTrimmed && maxAmountCents === null);
+  const rangeInverted =
+    minAmountCents !== null && maxAmountCents !== null && minAmountCents > maxAmountCents;
+  const rangeError =
+    minAmountInvalid || maxAmountInvalid
+      ? "Informe um valor válido em reais."
+      : rangeInverted
+        ? "O valor mínimo não pode ser maior que o máximo."
+        : "";
+  const activeHiddenFilters =
+    (historyPayment !== "all" ? 1 : 0) +
+    (historyInstallment !== "all" ? 1 : 0) +
+    (minAmountCents !== null ? 1 : 0) +
+    (maxAmountCents !== null ? 1 : 0);
+  const hasHistoryFilters =
+    Boolean(historySearch.trim()) ||
+    historyCategories.length > 0 ||
+    activeHiddenFilters > 0 ||
+    Boolean(historyMinTrimmed || historyMaxTrimmed);
+  const filteredHistoryRows = filterHistoryExpenses(rows, {
+    search: historySearch,
+    categories: historyCategories,
+    paymentMethod: historyPayment,
+    installmentType: historyInstallment,
+    minAmount: minAmountCents,
+    maxAmount: maxAmountCents,
+  });
+  const categoryFrequency = new Map<string, { count: number; total: number }>();
+  for (const row of rows) {
+    const entry = categoryFrequency.get(row.category) ?? { count: 0, total: 0 };
+    entry.count += 1;
+    entry.total += row.amount;
+    categoryFrequency.set(row.category, entry);
+  }
+  const allHistoryCategories = Array.from(
+    new Set([
+      ...categoryFrequency.keys(),
+      ...(data?.categories ?? []),
+      ...historyCategories,
+    ]),
+  ).sort((a, b) => {
+    const fa = categoryFrequency.get(a);
+    const fb = categoryFrequency.get(b);
+    const countDiff = (fb?.count ?? 0) - (fa?.count ?? 0);
+    if (countDiff !== 0) return countDiff;
+    const totalDiff = (fb?.total ?? 0) - (fa?.total ?? 0);
+    if (totalDiff !== 0) return totalDiff;
+    return a.localeCompare(b, "pt-BR");
+  });
+  const topThreeCategories = allHistoryCategories.slice(0, 3);
+  const selectedExtraCategories = historyCategories.filter(
+    (category) => !topThreeCategories.includes(category),
+  );
+  const collapsedCategories = [...topThreeCategories, ...selectedExtraCategories];
+  const visibleHistoryCategories = showAllCategories
+    ? allHistoryCategories
+    : collapsedCategories;
+  const hiddenCategoryCount = Math.max(
+    0,
+    allHistoryCategories.length - collapsedCategories.length,
+  );
   const groups = totals(rows);
   const total = groups.reduce((sum, [, value]) => sum + value, 0);
   const ready = Boolean(data);
-  const firstExpense = ready && expenses.length === 0;
   const controls = {
     period,
     date,
@@ -328,22 +390,32 @@ function Book({ diary }: { diary: Diary }) {
     <Overview {...controls} expenses={expenses} rows={rows} total={total} ready={ready} busy={busy} />
   );
   function expenseHistory(recent = false) {
-    const category = recent ? homeCategory : historyCategory;
     return (
       <ExpenseHistory
         key={recent ? undefined : historyRevision}
-        rows={category ? rows.filter((row) => row.category === category) : rows}
+        rows={
+          recent
+            ? homeCategory
+              ? rows.filter((row) => row.category === homeCategory)
+              : rows
+            : filteredHistoryRows
+        }
         ready={ready}
         busy={busy}
         online={online}
-        category={category}
-        onClear={() => (recent ? setHomeCategory : setHistoryCategory)(null)}
+        category={recent ? homeCategory : null}
+        onClear={() => setHomeCategory(null)}
+        hasFilters={recent ? Boolean(homeCategory) : hasHistoryFilters}
+        onClearFilters={recent ? () => setHomeCategory(null) : clearHistoryFilters}
         onEdit={(expense) => openEditor("manual", expense)}
         onDelete={diary.deleteExpense}
         onDeleteGroup={diary.deleteInstallmentGroup}
         installmentCounts={installmentCounts}
+        categoryIcons={data?.categoryIcons}
         periodLabel={periodName(period, date)}
         recent={recent}
+        searchControlled={!recent}
+        searchQuery={recent ? "" : historySearch}
         headingRef={recent ? recentHeading : undefined}
         onHistory={() => openHistory(homeCategory)}
       />
@@ -355,20 +427,18 @@ function Book({ diary }: { diary: Diary }) {
       <AppShell
         screen={screen}
         onNavigate={navigate}
-        onNew={() => {
-          if (voiceDisabled) {
-            openEditor("manual");
-          } else {
-            restoreTo.current = document.activeElement as HTMLElement | null;
-            setChoosing(true);
-          }
-        }}
+        onNew={() => openEditor(voiceDisabled ? "manual" : "voice")}
         onInstall={installPrompt.canInstall ? () => void handleInstall() : undefined}
         online={online}
         busy={busy}
+        voiceDisabled={voiceDisabled}
       >
         <div className="screen-content" key={screen}>
-          <div className="page-heading"><h1>{screenTitle[screen]}</h1></div>
+          {screen === "home" ? (
+            <h1 className="sr-only">{screenTitle.home}</h1>
+          ) : (
+            <div className="page-heading"><h1>{screenTitle[screen]}</h1></div>
+          )}
           {diary.notice && (
             <div className="notice">
               <div role="status">{diary.notice}</div>
@@ -393,39 +463,6 @@ function Book({ diary }: { diary: Diary }) {
             <>
               <div className="dashboard-grid home-dashboard">
                 {overview}
-                <section className="voice-card" aria-labelledby="voice-card-title">
-                  <div className="voice-card-copy">
-                    <h2 id="voice-card-title">
-                      {firstExpense
-                        ? "Registre seu primeiro gasto"
-                        : voiceDisabled
-                          ? "Registre um gasto"
-                          : "Registre por voz"}
-                    </h2>
-                    <p>
-                      {voiceDisabled
-                        ? voiceDisabledNotice
-                        : "Dite o gasto e revise o rascunho preparado pela IA."}
-                    </p>
-                    <div className="voice-card-actions">
-                      {(firstExpense || voiceDisabled) && (
-                        <button className="primary" type="button" disabled={!online || busy} onClick={() => openEditor("manual")}>
-                          <Icon name="keyboard" /> Preencher manualmente
-                        </button>
-                      )}
-                      {!voiceDisabled && (
-                        <button className={firstExpense ? "secondary" : "primary"} type="button" disabled={!online || busy} onClick={() => openEditor("voice")}>
-                          <Icon name="mic" /> Registrar por voz
-                        </button>
-                      )}
-                    </div>
-                  </div>
-                  {!firstExpense && !voiceDisabled && (
-                    <div className="voice-card-orb" aria-hidden="true">
-                      <Icon name="mic" size={37} />
-                    </div>
-                  )}
-                </section>
                 <Breakdown
                   groups={groups}
                   total={total}
@@ -445,15 +482,174 @@ function Book({ diary }: { diary: Diary }) {
           {screen === "history" && (
             <>
               <div className="period-panel"><PeriodControls {...controls} /></div>
+              <section className="history-filters-panel" aria-label="Filtros do histórico">
+                <label className="history-search">
+                  <span>Buscar no histórico</span>
+                  <input
+                    type="search"
+                    placeholder="Descrição, categoria ou pagamento"
+                    value={historySearch}
+                    disabled={!ready}
+                    onChange={(event) => setHistorySearch(event.currentTarget.value)}
+                  />
+                </label>
+                <div className="history-category-chips" role="group" aria-label="Filtrar por categoria">
+                  <button
+                    type="button"
+                    className="filter-chip"
+                    aria-pressed={historyCategories.length === 0}
+                    onClick={() => setHistoryCategories([])}
+                  >
+                    Todas
+                  </button>
+                  {visibleHistoryCategories.map((category) => (
+                    <button
+                      key={category}
+                      type="button"
+                      className="filter-chip"
+                      aria-pressed={historyCategories.includes(category)}
+                      onClick={() => toggleHistoryCategory(category)}
+                    >
+                      <CategoryIcon
+                        icon={resolveCategoryIcon(category, data?.categoryIcons)}
+                        size={16}
+                      />
+                      <span>{category}</span>
+                    </button>
+                  ))}
+                  {(hiddenCategoryCount > 0 || (showAllCategories && allHistoryCategories.length > 3)) && (
+                    <button
+                      type="button"
+                      className="filter-chip filter-chip-more"
+                      aria-expanded={showAllCategories}
+                      onClick={() => setShowAllCategories((current) => !current)}
+                    >
+                      {showAllCategories ? "Ver menos" : `Ver mais (+${hiddenCategoryCount})`}
+                    </button>
+                  )}
+                </div>
+                <div className="history-filters-toolbar">
+                  <button
+                    type="button"
+                    className="secondary filter-drawer-toggle"
+                    aria-expanded={filtersOpen}
+                    aria-controls={filtersOpen ? "history-advanced-filters" : undefined}
+                    onClick={() => setFiltersOpen((current) => !current)}
+                  >
+                    <Icon name="filter" size={16} />
+                    <span>Filtros</span>
+                    {activeHiddenFilters > 0 && (
+                      <>
+                        <span className="filter-badge" aria-hidden="true">
+                          {activeHiddenFilters}
+                        </span>
+                        <span className="sr-only">
+                          {`${activeHiddenFilters} ${activeHiddenFilters === 1 ? "filtro ativo" : "filtros ativos"}`}
+                        </span>
+                      </>
+                    )}
+                  </button>
+                  {hasHistoryFilters && (
+                    <button
+                      type="button"
+                      className="text"
+                      onClick={clearHistoryFilters}
+                    >
+                      Limpar filtros
+                    </button>
+                  )}
+                </div>
+                {filtersOpen && (
+                  <div id="history-advanced-filters" className="history-advanced-filters">
+                    <div className="history-filter-group">
+                      <span className="history-filter-label">Forma de pagamento</span>
+                      <div className="history-filter-options" role="group" aria-label="Forma de pagamento">
+                        <button
+                          type="button"
+                          className="filter-chip"
+                          aria-pressed={historyPayment === "all"}
+                          onClick={() => setHistoryPayment("all")}
+                        >
+                          Todos
+                        </button>
+                        {paymentMethods.map(({ value, label }) => (
+                          <button
+                            key={value}
+                            type="button"
+                            className="filter-chip"
+                            aria-pressed={historyPayment === value}
+                            onClick={() => setHistoryPayment(value)}
+                          >
+                            {label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                    <div className="history-filter-group">
+                      <span className="history-filter-label">Tipo</span>
+                      <div className="history-filter-options" role="group" aria-label="Tipo de gasto">
+                        {(
+                          [
+                            ["all", "Todos"],
+                            ["single", "À vista"],
+                            ["installment", "Parcelado"],
+                          ] as const
+                        ).map(([value, label]) => (
+                          <button
+                            key={value}
+                            type="button"
+                            className="filter-chip"
+                            aria-pressed={historyInstallment === value}
+                            onClick={() => setHistoryInstallment(value)}
+                          >
+                            {label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                    <div className="history-filter-range">
+                      <label>
+                        <span>Valor mínimo (R$)</span>
+                        <input
+                          type="text"
+                          inputMode="decimal"
+                          placeholder="0,00"
+                          value={historyMin}
+                          aria-invalid={minAmountInvalid || rangeInverted || undefined}
+                          aria-describedby={rangeError ? "history-range-error" : undefined}
+                          onChange={(event) => setHistoryMin(event.currentTarget.value)}
+                        />
+                      </label>
+                      <label>
+                        <span>Valor máximo (R$)</span>
+                        <input
+                          type="text"
+                          inputMode="decimal"
+                          placeholder="0,00"
+                          value={historyMax}
+                          aria-invalid={maxAmountInvalid || rangeInverted || undefined}
+                          aria-describedby={rangeError ? "history-range-error" : undefined}
+                          onChange={(event) => setHistoryMax(event.currentTarget.value)}
+                        />
+                      </label>
+                    </div>
+                    {rangeError && (
+                      <p id="history-range-error" className="history-filter-error" role="alert">
+                        {rangeError}
+                      </p>
+                    )}
+                  </div>
+                )}
+              </section>
+              <EvolutionChart
+                rows={filteredHistoryRows}
+                period={period}
+                selectedCategories={historyCategories}
+                onSelectCategory={toggleHistoryCategory}
+              />
               {expenseHistory()}
               <SyncStatus diary={diary} />
             </>
-          )}
-          {screen === "analytics" && (
-            <div className="dashboard-grid">
-              {overview}
-              <Breakdown groups={groups} total={total} onSelect={openHistory} ready={ready} />
-            </div>
           )}
           {screen === "settings" && (
             <div className="settings-card">
@@ -463,7 +659,7 @@ function Book({ diary }: { diary: Diary }) {
                   <h2 id="appearance-title">Aparência</h2>
                   <p>Escolha o tema deste aparelho.</p>
                 </div>
-                <ThemeToggle />
+                <ThemeToggle allowSystemReset />
               </section>
               {installPrompt.canInstall && (
                 <section className="settings-install" aria-labelledby="install-title">
@@ -476,23 +672,89 @@ function Book({ diary }: { diary: Diary }) {
                   </button>
                 </section>
               )}
-              <section aria-labelledby="session-title">
+              <section className="settings-session" aria-labelledby="session-title">
                 <div>
                   <h2 id="session-title">Sessão</h2>
-                  <p>Sair também remove a cópia offline deste aparelho.</p>
+                  <p>
+                    {confirmSignOut
+                      ? "Sair da conta e remover a cópia offline?"
+                      : "Sair também remove a cópia offline deste aparelho."}
+                  </p>
                 </div>
-                <button className="text sign-out" type="button" onClick={() => {
-                  history.replaceState(null, "", location.pathname + location.search);
-                  void diary.logout();
-                }}>
-                  <Icon name="logout" /> Sair
-                </button>
+                {confirmSignOut ? (
+                  <div className="sign-out-confirm">
+                    <button
+                      className="danger"
+                      type="button"
+                      onClick={() => {
+                        setConfirmSignOut(false);
+                        history.replaceState(null, "", location.pathname + location.search);
+                        void diary.logout();
+                      }}
+                    >
+                      Sim, sair
+                    </button>
+                    <button
+                      className="secondary"
+                      type="button"
+                      autoFocus
+                      onClick={() => {
+                        restoreSignOutFocus.current = true;
+                        setConfirmSignOut(false);
+                      }}
+                    >
+                      Cancelar
+                    </button>
+                  </div>
+                ) : (
+                  <button
+                    ref={(button) => {
+                      if (button && restoreSignOutFocus.current) {
+                        restoreSignOutFocus.current = false;
+                        button.focus();
+                      }
+                    }}
+                    className="danger sign-out"
+                    type="button"
+                    onClick={() => setConfirmSignOut(true)}
+                  >
+                    <Icon name="logout" /> Sair
+                  </button>
+                )}
               </section>
+              <details className="settings-about">
+                <summary>
+                  <span>Sobre o Ecoa</span>
+                  <Icon name="chevronDown" size={18} className="settings-about-chevron" />
+                </summary>
+                <div className="settings-about-body">
+                  <p>
+                    Diário pessoal de gastos guiado por voz, com cópia offline no aparelho e foco em privacidade.
+                  </p>
+                  <dl className="settings-about-meta">
+                    <div>
+                      <dt>Versão</dt>
+                      <dd>v0.1.0</dd>
+                    </div>
+                    <div>
+                      <dt>Autor</dt>
+                      <dd>Eduardo Carvalho</dd>
+                    </div>
+                  </dl>
+                  <a
+                    href="https://github.com/eduardo-fcarvalho/budgeting-with-ai"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="settings-about-link"
+                  >
+                    Código-fonte no GitHub
+                  </a>
+                </div>
+              </details>
             </div>
           )}
         </div>
       </AppShell>
-      {choosing && !voiceDisabled && <ExpenseChoices choose={openEditor} close={() => setChoosing(false)} available={online && !busy} />}
       {installHelp && <InstallInstructions close={() => setInstallHelp(false)} />}
       {editor && (
         <ExpenseEditor
@@ -607,8 +869,11 @@ function InviteSignup({
             Criar conta
           </button>
         </form>
-        {(error || diary.notice) && (
-          <p role="status">{error || diary.notice}</p>
+        {error && (
+          <p className="auth-error" role="alert">{error}</p>
+        )}
+        {diary.notice && (
+          <p role="status">{diary.notice}</p>
         )}
         <button type="button" className="text" onClick={onCancel}>
           Já tenho conta
