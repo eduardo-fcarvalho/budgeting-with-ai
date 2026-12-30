@@ -3,8 +3,20 @@ import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from "re
 import { message } from "./api";
 import { AppShell, Brand, type Screen } from "./AppShell";
 import { Breakdown } from "./Breakdown";
+import { CategoryIcon, resolveCategoryIcon } from "./categoryIcons";
 import { CategorySettings } from "./CategorySettings";
-import { localDate, periodBounds, periodRows, totals, type Expense, type Period } from "./domain";
+import {
+  cents,
+  filterHistoryExpenses,
+  localDate,
+  paymentMethods,
+  periodBounds,
+  periodRows,
+  totals,
+  type Expense,
+  type PaymentMethod,
+  type Period,
+} from "./domain";
 import { EvolutionChart } from "./EvolutionChart";
 import { ExpenseEditor } from "./ExpenseEditor";
 import { ExpenseHistory } from "./ExpenseHistory";
@@ -85,14 +97,12 @@ function Login({ diary }: { diary: Diary }) {
 const screenHash = {
   home: "",
   history: "#historico",
-  analytics: "#analises",
   settings: "#ajustes",
 } as const;
 
 const screenTitle = {
   home: "Meus gastos",
   history: "Histórico",
-  analytics: "Análises",
   settings: "Ajustes",
 } as const;
 
@@ -140,7 +150,13 @@ function Book({ diary }: { diary: Diary }) {
   const [period, setPeriod] = useState<Period>("month");
   const [date, setDate] = useState(localDate);
   const [homeCategory, setHomeCategory] = useState<string | null>(null);
-  const [historyCategory, setHistoryCategory] = useState<string | null>(null);
+  const [historyCategories, setHistoryCategories] = useState<string[]>([]);
+  const [historyPayment, setHistoryPayment] = useState<PaymentMethod | "all">("all");
+  const [historyInstallment, setHistoryInstallment] = useState<"all" | "single" | "installment">("all");
+  const [historyMin, setHistoryMin] = useState("");
+  const [historyMax, setHistoryMax] = useState("");
+  const [showAllCategories, setShowAllCategories] = useState(false);
+  const [filtersOpen, setFiltersOpen] = useState(false);
   const [installHelp, setInstallHelp] = useState(false);
   const [editor, setEditor] = useState<OpenEditor | null>(null);
   const [notice, setNotice] = useState<{ text: string; date?: string } | null>(null);
@@ -216,16 +232,36 @@ function Book({ diary }: { diary: Diary }) {
     setEditor({ expense, mode });
   }
 
+  function clearHistoryFilters() {
+    setHistoryCategories([]);
+    setHistoryPayment("all");
+    setHistoryInstallment("all");
+    setHistoryMin("");
+    setHistoryMax("");
+  }
+
+  function toggleHistoryCategory(category: string) {
+    setHistoryCategories((current) =>
+      current.includes(category)
+        ? current.filter((item) => item !== category)
+        : [...current, category],
+    );
+  }
+
   function changePeriod(nextPeriod: Period, nextDate: string) {
     if (period === nextPeriod && date === nextDate) return;
     setPeriod(nextPeriod);
     setDate(nextDate);
     setHomeCategory(null);
-    setHistoryCategory(null);
+    clearHistoryFilters();
   }
 
   function openHistory(category: string | null) {
-    setHistoryCategory(category);
+    setHistoryCategories(category ? [category] : []);
+    setHistoryPayment("all");
+    setHistoryInstallment("all");
+    setHistoryMin("");
+    setHistoryMax("");
     navigate("history");
   }
 
@@ -269,9 +305,55 @@ function Book({ diary }: { diary: Diary }) {
     }
   }
   const rows = periodRows(expenses, period, date);
-  const filteredHistoryRows = historyCategory
-    ? rows.filter((row) => row.category === historyCategory)
-    : rows;
+  const minAmountCents = cents(historyMin);
+  const maxAmountCents = cents(historyMax);
+  const activeHiddenFilters =
+    (historyPayment !== "all" ? 1 : 0) +
+    (historyInstallment !== "all" ? 1 : 0) +
+    (minAmountCents !== null ? 1 : 0) +
+    (maxAmountCents !== null ? 1 : 0);
+  const hasHistoryFilters = historyCategories.length > 0 || activeHiddenFilters > 0;
+  const filteredHistoryRows = filterHistoryExpenses(rows, {
+    categories: historyCategories,
+    paymentMethod: historyPayment,
+    installmentType: historyInstallment,
+    minAmount: minAmountCents,
+    maxAmount: maxAmountCents,
+  });
+  const categoryFrequency = new Map<string, { count: number; total: number }>();
+  for (const row of rows) {
+    const entry = categoryFrequency.get(row.category) ?? { count: 0, total: 0 };
+    entry.count += 1;
+    entry.total += row.amount;
+    categoryFrequency.set(row.category, entry);
+  }
+  const allHistoryCategories = Array.from(
+    new Set([
+      ...categoryFrequency.keys(),
+      ...(data?.categories ?? []),
+      ...historyCategories,
+    ]),
+  ).sort((a, b) => {
+    const fa = categoryFrequency.get(a);
+    const fb = categoryFrequency.get(b);
+    const countDiff = (fb?.count ?? 0) - (fa?.count ?? 0);
+    if (countDiff !== 0) return countDiff;
+    const totalDiff = (fb?.total ?? 0) - (fa?.total ?? 0);
+    if (totalDiff !== 0) return totalDiff;
+    return a.localeCompare(b, "pt-BR");
+  });
+  const topThreeCategories = allHistoryCategories.slice(0, 3);
+  const selectedExtraCategories = historyCategories.filter(
+    (category) => !topThreeCategories.includes(category),
+  );
+  const collapsedCategories = [...topThreeCategories, ...selectedExtraCategories];
+  const visibleHistoryCategories = showAllCategories
+    ? allHistoryCategories
+    : collapsedCategories;
+  const hiddenCategoryCount = Math.max(
+    0,
+    allHistoryCategories.length - collapsedCategories.length,
+  );
   const groups = totals(rows);
   const total = groups.reduce((sum, [, value]) => sum + value, 0);
   const ready = Boolean(data);
@@ -285,16 +367,23 @@ function Book({ diary }: { diary: Diary }) {
     <Overview {...controls} expenses={expenses} rows={rows} total={total} ready={ready} busy={busy} />
   );
   function expenseHistory(recent = false) {
-    const category = recent ? homeCategory : historyCategory;
     return (
       <ExpenseHistory
         key={recent ? undefined : historyRevision}
-        rows={category ? rows.filter((row) => row.category === category) : rows}
+        rows={
+          recent
+            ? homeCategory
+              ? rows.filter((row) => row.category === homeCategory)
+              : rows
+            : filteredHistoryRows
+        }
         ready={ready}
         busy={busy}
         online={online}
-        category={category}
-        onClear={() => (recent ? setHomeCategory : setHistoryCategory)(null)}
+        category={recent ? homeCategory : null}
+        onClear={() => setHomeCategory(null)}
+        hasFilters={recent ? Boolean(homeCategory) : hasHistoryFilters}
+        onClearFilters={recent ? () => setHomeCategory(null) : clearHistoryFilters}
         onEdit={(expense) => openEditor("manual", expense)}
         onDelete={diary.deleteExpense}
         onDeleteGroup={diary.deleteInstallmentGroup}
@@ -368,23 +457,150 @@ function Book({ diary }: { diary: Diary }) {
           {screen === "history" && (
             <>
               <div className="period-panel"><PeriodControls {...controls} /></div>
+              <section className="history-filters-panel" aria-label="Filtros do histórico">
+                <div className="history-category-chips" role="group" aria-label="Filtrar por categoria">
+                  <button
+                    type="button"
+                    className="filter-chip"
+                    aria-pressed={historyCategories.length === 0}
+                    onClick={() => setHistoryCategories([])}
+                  >
+                    Todas
+                  </button>
+                  {visibleHistoryCategories.map((category) => (
+                    <button
+                      key={category}
+                      type="button"
+                      className="filter-chip"
+                      aria-pressed={historyCategories.includes(category)}
+                      onClick={() => toggleHistoryCategory(category)}
+                    >
+                      <CategoryIcon
+                        icon={resolveCategoryIcon(category, data?.categoryIcons)}
+                        size={16}
+                      />
+                      <span>{category}</span>
+                    </button>
+                  ))}
+                  {(hiddenCategoryCount > 0 || (showAllCategories && allHistoryCategories.length > 3)) && (
+                    <button
+                      type="button"
+                      className="filter-chip filter-chip-more"
+                      aria-expanded={showAllCategories}
+                      onClick={() => setShowAllCategories((current) => !current)}
+                    >
+                      {showAllCategories ? "Ver menos" : `Ver mais (+${hiddenCategoryCount})`}
+                    </button>
+                  )}
+                </div>
+                <div className="history-filters-toolbar">
+                  <button
+                    type="button"
+                    className="secondary filter-drawer-toggle"
+                    aria-expanded={filtersOpen}
+                    aria-controls="history-advanced-filters"
+                    onClick={() => setFiltersOpen((current) => !current)}
+                  >
+                    <Icon name="filter" size={16} />
+                    <span>Filtros</span>
+                    {activeHiddenFilters > 0 && (
+                      <span className="filter-badge" aria-label={`${activeHiddenFilters} ativos`}>
+                        {activeHiddenFilters}
+                      </span>
+                    )}
+                  </button>
+                  {hasHistoryFilters && (
+                    <button
+                      type="button"
+                      className="text"
+                      onClick={clearHistoryFilters}
+                    >
+                      Limpar filtros
+                    </button>
+                  )}
+                </div>
+                {filtersOpen && (
+                  <div id="history-advanced-filters" className="history-advanced-filters">
+                    <div className="history-filter-group">
+                      <span className="history-filter-label">Forma de pagamento</span>
+                      <div className="history-filter-options" role="group" aria-label="Forma de pagamento">
+                        <button
+                          type="button"
+                          className="filter-chip"
+                          aria-pressed={historyPayment === "all"}
+                          onClick={() => setHistoryPayment("all")}
+                        >
+                          Todos
+                        </button>
+                        {paymentMethods.map(({ value, label }) => (
+                          <button
+                            key={value}
+                            type="button"
+                            className="filter-chip"
+                            aria-pressed={historyPayment === value}
+                            onClick={() => setHistoryPayment(value)}
+                          >
+                            {label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                    <div className="history-filter-group">
+                      <span className="history-filter-label">Tipo</span>
+                      <div className="history-filter-options" role="group" aria-label="Tipo de gasto">
+                        {(
+                          [
+                            ["all", "Todos"],
+                            ["single", "À vista"],
+                            ["installment", "Parcelado"],
+                          ] as const
+                        ).map(([value, label]) => (
+                          <button
+                            key={value}
+                            type="button"
+                            className="filter-chip"
+                            aria-pressed={historyInstallment === value}
+                            onClick={() => setHistoryInstallment(value)}
+                          >
+                            {label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                    <div className="history-filter-range">
+                      <label>
+                        <span>Valor mínimo (R$)</span>
+                        <input
+                          type="text"
+                          inputMode="decimal"
+                          placeholder="0,00"
+                          value={historyMin}
+                          onChange={(event) => setHistoryMin(event.currentTarget.value)}
+                        />
+                      </label>
+                      <label>
+                        <span>Valor máximo (R$)</span>
+                        <input
+                          type="text"
+                          inputMode="decimal"
+                          placeholder="0,00"
+                          value={historyMax}
+                          onChange={(event) => setHistoryMax(event.currentTarget.value)}
+                        />
+                      </label>
+                    </div>
+                  </div>
+                )}
+              </section>
               <EvolutionChart
                 rows={filteredHistoryRows}
                 period={period}
-                selectedCategories={historyCategory ? [historyCategory] : []}
-                onSelectCategory={(category) =>
-                  setHistoryCategory(historyCategory === category ? null : category)
-                }
+                selectedCategories={historyCategories}
+                onSelectCategory={toggleHistoryCategory}
               />
               {expenseHistory()}
               <SyncStatus diary={diary} />
             </>
-          )}
-          {screen === "analytics" && (
-            <div className="dashboard-grid">
-              {overview}
-              <Breakdown groups={groups} total={total} onSelect={openHistory} ready={ready} />
-            </div>
           )}
           {screen === "settings" && (
             <div className="settings-card">
@@ -457,6 +673,35 @@ function Book({ diary }: { diary: Diary }) {
                   </button>
                 )}
               </section>
+              <details className="settings-about">
+                <summary>
+                  <span>Sobre o Ecoa</span>
+                  <Icon name="chevronDown" size={18} className="settings-about-chevron" />
+                </summary>
+                <div className="settings-about-body">
+                  <p>
+                    Diário pessoal de gastos guiado por voz, com cópia offline no aparelho e foco em privacidade.
+                  </p>
+                  <dl className="settings-about-meta">
+                    <div>
+                      <dt>Versão</dt>
+                      <dd>v0.1.0</dd>
+                    </div>
+                    <div>
+                      <dt>Autor</dt>
+                      <dd>Eduardo Carvalho</dd>
+                    </div>
+                  </dl>
+                  <a
+                    href="https://github.com/eduardo-fcarvalho/budgeting-with-ai"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="settings-about-link"
+                  >
+                    Código-fonte no GitHub
+                  </a>
+                </div>
+              </details>
             </div>
           )}
         </div>

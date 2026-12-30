@@ -5,6 +5,7 @@ import {
   cents,
   detectPaymentMethod,
   evolutionSeries,
+  filterHistoryExpenses,
   localDate,
   movePeriod,
   paymentMethodLabel,
@@ -359,4 +360,59 @@ test("catálogo de ícones de categoria tem 30 IDs, rótulos pt-BR e fallback de
   assert.equal(resolveCategoryIcon("Café", { Café: "invalido" }), "coffee");
   assert.equal(resolveCategoryIcon("Café", undefined), "coffee");
   assert.equal(resolveCategoryIcon("Sem correspondência", {}), "tag");
+});
+
+test("filterHistoryExpenses combina múltiplas categorias, pagamento, parcelamento e faixa de valor", () => {
+  const rows = [
+    { id: "1", description: "Café", amount: 1200, date: "2026-03-15", category: "Café", paymentMethod: "pix" },
+    { id: "2", description: "Almoço", amount: 4500, date: "2026-03-14", category: "Alimentação", paymentMethod: "debit" },
+    {
+      id: "3",
+      description: "Notebook",
+      amount: 35000,
+      date: "2026-03-13",
+      category: "Tecnologia",
+      paymentMethod: "credit",
+      installmentGroup: "g1",
+      installmentNumber: 1,
+      installmentTotal: 10,
+    },
+    { id: "4", description: "Mercado", amount: 15000, date: "2026-03-12", category: "Mercado", paymentMethod: "credit" },
+    { id: "5", description: "Ônibus", amount: 600, date: "2026-03-11", category: "Transporte", paymentMethod: "cash" },
+  ];
+
+  assert.deepEqual(
+    filterHistoryExpenses(rows, {}).map((r) => r.id),
+    ["1", "2", "3", "4", "5"],
+  );
+  assert.deepEqual(
+    filterHistoryExpenses(rows, { categories: ["Café", "Mercado"] }).map((r) => r.id),
+    ["1", "4"],
+  );
+  assert.deepEqual(
+    filterHistoryExpenses(rows, { paymentMethod: "credit" }).map((r) => r.id),
+    ["3", "4"],
+  );
+  assert.deepEqual(
+    filterHistoryExpenses(rows, { installmentType: "installment" }).map((r) => r.id),
+    ["3"],
+  );
+  assert.deepEqual(
+    filterHistoryExpenses(rows, { installmentType: "single" }).map((r) => r.id),
+    ["1", "2", "4", "5"],
+  );
+  assert.deepEqual(
+    filterHistoryExpenses(rows, { minAmount: 1200, maxAmount: 15000 }).map((r) => r.id),
+    ["1", "2", "4"],
+  );
+  assert.deepEqual(
+    filterHistoryExpenses(rows, {
+      categories: ["Tecnologia", "Mercado"],
+      paymentMethod: "credit",
+      installmentType: "single",
+      minAmount: 10000,
+      maxAmount: 20000,
+    }).map((r) => r.id),
+    ["4"],
+  );
 });

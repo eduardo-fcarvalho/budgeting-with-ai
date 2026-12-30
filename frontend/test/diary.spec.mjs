@@ -646,6 +646,7 @@ for (const status of [401, 409]) {
       readFailures.set("/api/session", null);
       return route.continue();
     });
+    await page.getByRole("button", { name: expense.description }).click();
     await page.getByRole("button", { name: "Excluir", exact: true }).click();
     const rejection = page.waitForResponse(response =>
       response.request().method() === "DELETE" && response.status() === status,
@@ -670,6 +671,7 @@ test("rejeição de acesso oculta a cópia quando a revalidação retorna 429", 
   const { saved, expense } = await synchronizedDiary(page);
   readFailures.set("/api/session", 429);
   await page.route(`${url}/api/expenses/${expense.id}`, (route) => route.fulfill({ status: 403 }));
+  await page.getByRole("button", { name: expense.description }).click();
   await page.getByRole("button", { name: "Excluir", exact: true }).click();
   await page.getByRole("button", { name: "Sim, excluir" }).click();
   await expect(page.getByText("Muitas solicitações. Aguarde e tente novamente.")).toBeVisible();
@@ -688,6 +690,7 @@ test("rejeição de acesso na leitura após exclusão revoga o histórico", asyn
     account = null;
     await route.fulfill({ response });
   });
+  await page.getByRole("button", { name: expense.description }).click();
   await page.getByRole("button", { name: "Excluir", exact: true }).click();
   await page.getByRole("button", { name: "Sim, excluir" }).click();
   await expect(page.getByRole("heading", { name: "Entrar" })).toBeVisible();
@@ -722,6 +725,7 @@ for (const operation of ["criação", "edição", "exclusão"]) {
     await page.clock.setFixedTime(new Date(2026, 2, 15, 13));
     try {
       if (operation === "exclusão") {
+        await page.getByRole("button", { name: expense.description }).click();
         await page.getByRole("button", { name: "Excluir", exact: true }).click();
         await page.getByRole("button", { name: "Sim, excluir" }).click();
         await expect(page.getByText("Gasto excluído.", { exact: true })).toBeVisible();
@@ -731,6 +735,7 @@ for (const operation of ["criação", "edição", "exclusão"]) {
           await page.getByRole("button", { name: "Novo gasto" }).click();
           await page.getByRole("button", { name: "Preencher manualmente" }).click();
         } else {
+          await page.getByRole("button", { name: expense.description }).click();
           await page.getByRole("button", { name: "Editar", exact: true }).click();
         }
         const editor = page.getByRole("dialog");
@@ -848,7 +853,9 @@ test("consulta offline e logout eliminam o histórico em todas as abas", async (
   const add = page.getByRole("button", { name: "Novo gasto" });
   await expect(add).toBeEnabled();
   const bounds = await add.boundingBox();
-  expect(bounds.x + bounds.width / 2).toBeCloseTo(page.viewportSize().width / 2, 0);
+  expect(bounds.width).toBeGreaterThanOrEqual(56);
+  expect(bounds.height).toBeGreaterThanOrEqual(56);
+  expect(bounds.x + bounds.width).toBeLessThanOrEqual(page.viewportSize().width);
   await add.click();
   await page.getByRole("dialog", { name: "Registro por voz" })
     .getByRole("button", { name: "Preencher manualmente" }).click();
@@ -861,6 +868,7 @@ test("consulta offline e logout eliminam o histórico em todas as abas", async (
   await expect(
     page.getByRole("heading", { name: "Almoço de teste" }),
   ).toBeVisible();
+  await page.getByRole("button", { name: "Almoço de teste" }).click();
   await page.getByRole("button", { name: "Editar", exact: true }).click();
   await page.getByLabel("Valor (R$)", { exact: true }).fill("43,90");
   await page.getByRole("button", { name: "Salvar alterações" }).click();
@@ -1259,40 +1267,46 @@ test("navegação responsiva, foco do editor e movimento reduzido", async ({ pag
   await expect(add).toBeEnabled();
   await expect(page.locator(".category-donut-svg")).toHaveCount(1);
   await expect(page.locator(".legend-other-toggle")).toContainText("Outras (1 categoria)");
+  await expect(nav.getByRole("button", { name: "Análises" })).toHaveCount(0);
+  await expect(nav.locator(".shell-link")).toHaveCount(3);
   for (const width of [320, 375, 390, 430, 768, 1024, 1440]) {
     await page.setViewportSize({ width, height: 852 });
     const bounds = await add.boundingBox();
-    expect(bounds.width).toBeGreaterThanOrEqual(44);
-    expect(bounds.height).toBeGreaterThanOrEqual(44);
-    if (width < 1024) expect(bounds.x + bounds.width / 2).toBeCloseTo(width / 2, 0);
+    if (width < 1024) {
+      expect(bounds.width).toBeGreaterThanOrEqual(56);
+      expect(bounds.height).toBeGreaterThanOrEqual(56);
+      expect(bounds.x + bounds.width).toBeLessThanOrEqual(width);
+    } else {
+      expect(bounds.width).toBeGreaterThanOrEqual(44);
+      expect(bounds.height).toBeGreaterThanOrEqual(44);
+    }
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
   }
   await page.setViewportSize({ width: 390, height: 852 });
-  await nav.getByRole("button", { name: "Análises" }).click();
-  await expect(nav.getByRole("button", { name: "Análises" })).toHaveAttribute("aria-current", "page");
+  await page.locator(".legend-other-toggle").click();
+  const marketCategory = page.getByRole("button", { name: /Filtrar gastos recentes por Mercado/ });
+  await marketCategory.focus();
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("button", { name: "Limpar filtro" })).toBeVisible();
+  await page.getByRole("button", { name: "Ver histórico" }).click();
+  await expect(page).toHaveURL(/#historico$/);
+  await expect(nav.getByRole("button", { name: "Histórico" })).toHaveAttribute("aria-current", "page");
   await expect(page.getByRole("main")).toBeFocused();
-  await expect(page).toHaveURL(/#analises$/);
   const duration = await page.locator(".screen-content").evaluate((element) =>
     parseFloat(getComputedStyle(element).animationDuration)
   );
   expect(duration).toBeLessThan(0.001);
-  await page.locator(".legend-other-toggle").click();
-  const marketCategory = page.getByRole("button", { name: /Ver gastos de Mercado no histórico/ });
-  await marketCategory.focus();
-  await page.keyboard.press("Enter");
-  await expect(page).toHaveURL(/#historico$/);
-  await expect(page.getByRole("main")).toBeFocused();
-  await expect(page.getByRole("button", { name: "Limpar filtro" })).toBeVisible();
+  await expect(page.getByRole("group", { name: "Filtrar por categoria" }).getByRole("button", { name: "Mercado" })).toHaveAttribute("aria-pressed", "true");
   await expect(page.getByRole("heading", { name: "Gasto de Mercado" })).toBeVisible();
   await expect(page.getByRole("heading", { name: "Gasto de Casa" })).toHaveCount(0);
   await nav.getByRole("button", { name: "Início" }).click();
-  await expect(page.getByRole("heading", { name: "Gasto de Casa" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Gasto de Mercado" })).toBeVisible();
   await page.goBack();
-  await expect(page.getByRole("button", { name: "Limpar filtro" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Limpar filtros" })).toBeVisible();
   await page.getByRole("button", { name: "Mês anterior" }).click();
-  await expect(page.getByRole("button", { name: "Limpar filtro" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Limpar filtros" })).toHaveCount(0);
   await page.goBack();
-  await expect(page.getByRole("heading", { name: "Análises" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Meus gastos" })).toHaveClass("sr-only");
 
   await add.click();
   await page.getByRole("dialog", { name: "Registro por voz" })
@@ -1319,6 +1333,7 @@ test("exclusão mantém confirmação e não remove se cancelada", async ({ page
   await page.clock.setFixedTime(new Date(2026, 2, 15, 12));
   await page.goto(url);
   await login(page, email);
+  await page.getByRole("button", { name: expense.description }).click();
   const remove = page.getByRole("button", { name: "Excluir", exact: true });
   await remove.click();
   await expect(page.getByText("Excluir este gasto?")).toBeVisible();
@@ -1512,7 +1527,7 @@ test("busca no histórico ignora acentos e mantém o texto original", async ({ p
   }
   await search.fill("decoracao");
   await expect(page.getByRole("heading", { name: "Encomenda" })).toBeVisible();
-  await expect(page.getByText("Decoração", { exact: true })).toBeVisible();
+  await expect(page.locator(".expense-item").getByText("Decoração", { exact: true })).toBeVisible();
 });
 
 test("o Início oculta o título visualmente, remove o card de voz e abre o gravador em um toque", async ({ page }) => {
@@ -1903,7 +1918,7 @@ test("instalação da PWA no Android exibe o botão em Ajustes e na barra latera
 
   await expect(settingsInstall).toBeVisible();
   await expect(sidebarInstall).toBeHidden();
-  expect(await nav.locator("button:visible").count()).toBe(5);
+  expect(await nav.locator("button:visible").count()).toBe(4);
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
 
   await page.setViewportSize({ width: 1280, height: 844 });
@@ -2208,6 +2223,7 @@ test("edição individual de parcela preserva badge e aviso; exclusão permite s
   await login(page, email);
 
   await page.getByRole("button", { name: "Histórico", exact: true }).click();
+  await page.getByRole("button", { name: "Bicicleta" }).click();
   await page.getByRole("button", { name: "Editar" }).click();
   await expect(page.getByLabel("Parcelas", { exact: true })).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Crédito" })).toHaveAttribute("aria-pressed", "true");
@@ -2233,6 +2249,7 @@ test("edição individual de parcela preserva badge e aviso; exclusão permite s
   await expect(page.getByRole("heading", { name: "Bicicleta" })).toBeVisible();
   await expect(page.getByLabel("Parcela 2 de 3")).toHaveText("2/3");
 
+  await page.getByRole("button", { name: "Bicicleta" }).click();
   await page.getByRole("button", { name: "Excluir" }).click();
   await expect(page.getByRole("button", { name: "Excluir todas (2)" })).toBeVisible();
   await page.getByRole("button", { name: "Excluir todas (2)" }).click();
@@ -2336,6 +2353,7 @@ test("edição de gasto antigo sem pagamento converte à vista em parcelado e tr
 
   await page.getByRole("button", { name: "Histórico", exact: true }).click();
   const sofaRow = page.getByRole("listitem").filter({ has: page.getByRole("heading", { name: "Sofá legado" }) });
+  await sofaRow.getByRole("button", { name: "Sofá legado" }).click();
   await sofaRow.getByRole("button", { name: "Editar" }).click();
   const editor = page.getByRole("dialog", { name: "Editar gasto" });
   await expect(editor.getByRole("button", { name: "Crédito" })).toHaveAttribute("aria-pressed", "true");
@@ -2347,6 +2365,7 @@ test("edição de gasto antigo sem pagamento converte à vista em parcelado e tr
   await expect(sofaRow.locator(".expense-payment")).toHaveText("Crédito");
 
   const geladeiraRow = page.getByRole("listitem").filter({ has: page.getByRole("heading", { name: "Geladeira antiga" }) });
+  await geladeiraRow.getByRole("button", { name: "Geladeira antiga" }).click();
   await geladeiraRow.getByRole("button", { name: "Editar" }).click();
   await editor.getByRole("button", { name: "Salvar alterações" }).click();
   await expect(editor.getByText("Selecione a forma de pagamento.")).toBeVisible();
@@ -2567,9 +2586,8 @@ test("gráfico de evolução no Histórico exibe 1 linha total, responde a tecla
   await expect(readout).toContainText("08/03");
   await expect(readout).toContainText("80,00");
 
-  await page.getByRole("button", { name: "Análises" }).click();
-  await page.getByRole("button", { name: /Ver gastos de Transporte no histórico/ }).click();
-  await expect(page).toHaveURL(/#historico$/);
+  await page.getByRole("group", { name: "Filtrar por categoria" })
+    .getByRole("button", { name: "Transporte" }).click();
 
   await expect(chart.locator(".evolution-line")).toHaveCount(1);
   await expect(chart.locator(".evolution-legend")).toContainText("Transporte");
@@ -2738,4 +2756,179 @@ test("entradas extremas em 390x844 mantêm zero overflow, inputs >= 16px e botõ
 
   await page.getByRole("button", { name: `Alterar ícone da categoria ${longCategory}` }).click();
   await assertLayoutAndTargets();
+});
+
+test("navegação em 3 abas, selo Online oculto, Offline visível e FAB circular 56px no mobile", async ({ page, context }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await synchronizedDiary(page);
+
+  const nav = page.getByRole("navigation", { name: "Navegação principal" });
+  await expect(nav.getByRole("button", { name: "Início" })).toHaveAttribute("aria-current", "page");
+  await expect(nav.getByRole("button", { name: "Histórico" })).toBeVisible();
+  await expect(nav.getByRole("button", { name: "Ajustes" })).toBeVisible();
+  await expect(nav.getByRole("button", { name: "Análises" })).toHaveCount(0);
+
+  await expect(page.locator(".shell-status")).toHaveCount(0);
+  await expect(page.getByText("Online", { exact: true })).toHaveCount(0);
+
+  const fab = nav.getByRole("button", { name: "Novo gasto" });
+  const fabBox = await fab.boundingBox();
+  expect(fabBox.width).toBeCloseTo(56, 0);
+  expect(fabBox.height).toBeCloseTo(56, 0);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
+
+  await page.goto(url + "/#analises");
+  await expect(nav.getByRole("button", { name: "Início" })).toHaveAttribute("aria-current", "page");
+
+  await context.setOffline(true);
+  const offlineBadge = page.locator(".shell-status");
+  await expect(offlineBadge).toBeVisible();
+  await expect(offlineBadge).toHaveText("Offline");
+  await context.setOffline(false);
+  await expect(offlineBadge).toHaveCount(0);
+});
+
+test("extrato exibe subtotal diário, valores sem sinal negativo e expande ações por toque", async ({ page }) => {
+  account = null;
+  const email = "extrato-revolut@example.test";
+  profiles.set(
+    email,
+    new Map([
+      ["e1", { id: "e1", description: "Café da manhã", amount: 1850, date: "2026-03-15", category: "Café", paymentMethod: "pix" }],
+      ["e2", { id: "e2", description: "Almoço executivo", amount: 4200, date: "2026-03-15", category: "Alimentação", paymentMethod: "debit" }],
+      ["e3", { id: "e3", description: "Corrida de ontem", amount: 2790, date: "2026-03-14", category: "Transporte", paymentMethod: "credit" }],
+    ]),
+  );
+  accountCategories.set(email, new Set(["Café", "Alimentação", "Transporte"]));
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.clock.setFixedTime(new Date(2026, 2, 15, 12));
+  await page.goto(url + "/#historico");
+  await login(page, email);
+
+  const dayHeaders = page.locator(".expense-day-header");
+  await expect(dayHeaders).toHaveCount(2);
+  await expect(dayHeaders.nth(0)).toContainText("Hoje");
+  await expect(dayHeaders.nth(0).locator(".expense-day-total")).toContainText("60,50");
+  await expect(dayHeaders.nth(1)).toContainText("Ontem");
+  await expect(dayHeaders.nth(1).locator(".expense-day-total")).toContainText("27,90");
+
+  const amounts = await page.locator(".expense-amount").allTextContents();
+  expect(amounts).toHaveLength(3);
+  for (const amount of amounts) {
+    expect(amount).not.toContain("-");
+  }
+
+  const toggle = page.getByRole("button", { name: "Almoço executivo" });
+  await expect(toggle).toHaveAttribute("aria-expanded", "false");
+  await expect(page.getByRole("button", { name: "Editar" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Excluir" })).toHaveCount(0);
+
+  await toggle.click();
+  await expect(toggle).toHaveAttribute("aria-expanded", "true");
+  await expect(page.getByRole("button", { name: "Editar" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Excluir" })).toBeVisible();
+
+  await toggle.click();
+  await expect(toggle).toHaveAttribute("aria-expanded", "false");
+  await expect(page.getByRole("button", { name: "Editar" })).toHaveCount(0);
+});
+
+test("Histórico filtra por múltiplos chips com Ver mais (+N), gaveta Filtros e Limpar filtros", async ({ page }) => {
+  account = null;
+  const email = "filtros-historico@example.test";
+  profiles.set(
+    email,
+    new Map([
+      ["f1", { id: "f1", description: "Mercado semana 1", amount: 18000, date: "2026-03-02", category: "Mercado", paymentMethod: "debit" }],
+      ["f2", { id: "f2", description: "Mercado semana 2", amount: 22000, date: "2026-03-10", category: "Mercado", paymentMethod: "pix" }],
+      ["f3", { id: "f3", description: "Uber centro", amount: 3500, date: "2026-03-05", category: "Transporte", paymentMethod: "credit" }],
+      ["f4", { id: "f4", description: "Ônibus", amount: 600, date: "2026-03-12", category: "Transporte", paymentMethod: "cash" }],
+      ["f5", { id: "f5", description: "Almoço", amount: 4500, date: "2026-03-08", category: "Alimentação", paymentMethod: "pix" }],
+      [
+        "f6",
+        {
+          id: "f6",
+          description: "Fone Bluetooth",
+          amount: 12000,
+          date: "2026-03-14",
+          category: "Tecnologia",
+          paymentMethod: "credit",
+          installmentGroup: "g-fone",
+          installmentNumber: 1,
+          installmentTotal: 3,
+        },
+      ],
+      ["f7", { id: "f7", description: "Cinema", amount: 5000, date: "2026-03-15", category: "Lazer", paymentMethod: "credit" }],
+    ]),
+  );
+  accountCategories.set(email, new Set(["Mercado", "Transporte", "Alimentação", "Tecnologia", "Lazer"]));
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.clock.setFixedTime(new Date(2026, 2, 15, 12));
+  await page.goto(url + "/#historico");
+  await login(page, email);
+
+  const chipGroup = page.getByRole("group", { name: "Filtrar por categoria" });
+  const allChip = chipGroup.getByRole("button", { name: "Todas" });
+  await expect(allChip).toHaveAttribute("aria-pressed", "true");
+  const moreChip = chipGroup.getByRole("button", { name: "Ver mais (+2)" });
+  await expect(moreChip).toHaveAttribute("aria-expanded", "false");
+
+  const drawerToggle = page.getByRole("button", { name: /^Filtros/ });
+  await expect(drawerToggle).toHaveAttribute("aria-expanded", "false");
+  await expect(drawerToggle.locator(".filter-badge")).toHaveCount(0);
+
+  await chipGroup.getByRole("button", { name: "Mercado" }).click();
+  await chipGroup.getByRole("button", { name: "Transporte" }).click();
+  await expect(allChip).toHaveAttribute("aria-pressed", "false");
+  await expect(drawerToggle.locator(".filter-badge")).toHaveCount(0);
+
+  const chart = page.getByRole("region", { name: "Evolução no período" });
+  await expect(chart.locator(".evolution-line")).toHaveCount(2);
+  await expect(chart.locator(".evolution-legend")).toContainText("Mercado");
+  await expect(chart.locator(".evolution-legend")).toContainText("Transporte");
+  await expect(page.getByRole("heading", { name: "Cinema" })).toHaveCount(0);
+
+  await moreChip.click();
+  await expect(chipGroup.getByRole("button", { name: "Ver menos" })).toHaveAttribute("aria-expanded", "true");
+  await expect(chipGroup.getByRole("button", { name: "Tecnologia" })).toBeVisible();
+  await allChip.click();
+  await expect(allChip).toHaveAttribute("aria-pressed", "true");
+
+  await drawerToggle.click();
+  await expect(drawerToggle).toHaveAttribute("aria-expanded", "true");
+  await page.getByRole("group", { name: "Forma de pagamento" }).getByRole("button", { name: "Crédito" }).click();
+  await expect(drawerToggle.locator(".filter-badge")).toHaveText("1");
+  await page.getByRole("group", { name: "Tipo de gasto" }).getByRole("button", { name: "Parcelado" }).click();
+  await expect(drawerToggle.locator(".filter-badge")).toHaveText("2");
+  await expect(page.getByRole("heading", { name: "Fone Bluetooth" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Cinema" })).toHaveCount(0);
+
+  await page.getByLabel("Valor mínimo (R$)").fill("500,00");
+  await expect(drawerToggle.locator(".filter-badge")).toHaveText("3");
+  await expect(page.getByText("Nenhum gasto corresponde aos filtros aplicados.")).toBeVisible();
+
+  await page.locator(".dashboard-empty").getByRole("button", { name: "Limpar filtros" }).click();
+  await expect(drawerToggle.locator(".filter-badge")).toHaveCount(0);
+  await expect(page.getByRole("heading", { name: "Cinema" })).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
+});
+
+test("Ajustes exibe bloco recolhido Sobre o Ecoa com versão, autor e link externo seguro", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await synchronizedDiary(page);
+
+  await page.getByRole("button", { name: "Ajustes" }).click();
+  const about = page.locator("details.settings-about");
+  await expect(about).toBeVisible();
+  expect(await about.getAttribute("open")).toBeNull();
+
+  await about.locator("summary").click();
+  await expect(about).toHaveAttribute("open", "");
+  await expect(about).toContainText("v0.1.0");
+  await expect(about).toContainText("Eduardo Carvalho");
+  const repoLink = about.getByRole("link", { name: "Código-fonte no GitHub" });
+  await expect(repoLink).toHaveAttribute("href", "https://github.com/eduardo-fcarvalho/budgeting-with-ai");
+  await expect(repoLink).toHaveAttribute("target", "_blank");
+  await expect(repoLink).toHaveAttribute("rel", "noopener noreferrer");
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
 });

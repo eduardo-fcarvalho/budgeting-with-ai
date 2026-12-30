@@ -2,14 +2,39 @@ import { useId, useRef, useState, type RefObject } from "react";
 import { message } from "./api";
 import { CategoryDot } from "./Breakdown";
 import { CategoryIcon, resolveCategoryIcon } from "./categoryIcons";
-import { categoryTone, money, paymentMethodLabel, type Expense } from "./domain";
+import { categoryTone, localDate, money, paymentMethodLabel, type Expense } from "./domain";
 import { Icon } from "./Icon";
 
-const dateFormat = new Intl.DateTimeFormat("pt-BR", {
-  weekday: "short",
+const dayMonthFormat = new Intl.DateTimeFormat("pt-BR", {
   day: "numeric",
-  month: "long",
+  month: "short",
 });
+
+const weekdayFormat = new Intl.DateTimeFormat("pt-BR", {
+  weekday: "short",
+});
+
+function cleanShort(text: string) {
+  return text.replace(/\.$/, "");
+}
+
+function formatDayHeader(isoDate: string) {
+  const todayDate = new Date();
+  const today = localDate(todayDate);
+  const yesterdayDate = new Date(todayDate);
+  yesterdayDate.setDate(yesterdayDate.getDate() - 1);
+  const yesterday = localDate(yesterdayDate);
+
+  const parsed = new Date(isoDate + "T12:00:00");
+  const dayMonth = cleanShort(dayMonthFormat.format(parsed));
+
+  if (isoDate === today) return `Hoje · ${dayMonth}`;
+  if (isoDate === yesterday) return `Ontem · ${dayMonth}`;
+
+  const weekday = cleanShort(weekdayFormat.format(parsed));
+  const capitalized = weekday.charAt(0).toLocaleUpperCase("pt-BR") + weekday.slice(1);
+  return `${capitalized} · ${dayMonth}`;
+}
 
 function normalizeSearch(text: string) {
   return text.normalize("NFD").replace(/\p{M}/gu, "").toLocaleLowerCase("pt-BR");
@@ -22,6 +47,8 @@ export function ExpenseHistory({
   online,
   category,
   onClear,
+  hasFilters = false,
+  onClearFilters,
   onEdit,
   onDelete,
   onDeleteGroup,
@@ -38,6 +65,8 @@ export function ExpenseHistory({
   online: boolean;
   category: string | null;
   onClear: () => void;
+  hasFilters?: boolean;
+  onClearFilters?: () => void;
   onEdit: (expense: Expense) => void;
   onDelete: (id: string) => Promise<void>;
   onDeleteGroup?: (groupId: string) => Promise<void>;
@@ -52,6 +81,7 @@ export function ExpenseHistory({
   const internalHeading = useRef<HTMLHeadingElement>(null);
   const heading = headingRef ?? internalHeading;
   const deleteTrigger = useRef<string | null>(null);
+  const [expandedId, setExpandedId] = useState<string | null>(null);
   const [deleting, setDeleting] = useState<string | null>(null);
   const [deleteError, setDeleteError] = useState("");
   const [deletedMessage, setDeletedMessage] = useState("");
@@ -63,6 +93,7 @@ export function ExpenseHistory({
     )
   ) : rows;
   const visibleRows = recent ? matchingRows.slice(0, 4) : matchingRows;
+  const hasAnyFilter = Boolean(query || category || hasFilters);
   const groups = new Map<string, Expense[]>();
 
   for (const row of visibleRows) {
@@ -71,12 +102,25 @@ export function ExpenseHistory({
     else groups.set(row.date, [row]);
   }
 
+  function toggleExpanded(id: string) {
+    setDeleteError("");
+    setDeleting((current) => (current === id ? current : null));
+    setExpandedId((current) => {
+      if (current === id) {
+        setDeleting(null);
+        return null;
+      }
+      return id;
+    });
+  }
+
   async function remove(id: string, isInstallment = false) {
     setDeleteError("");
     try {
       await onDelete(id);
       deleteTrigger.current = null;
       setDeleting(null);
+      setExpandedId(null);
       setDeletedMessage(isInstallment ? "Parcela excluída." : "Gasto excluído.");
       heading.current?.focus();
     } catch (error) {
@@ -91,6 +135,7 @@ export function ExpenseHistory({
       await onDeleteGroup(groupId);
       deleteTrigger.current = null;
       setDeleting(null);
+      setExpandedId(null);
       setDeletedMessage("Parcelamento excluído.");
       heading.current?.focus();
     } catch (error) {
@@ -141,134 +186,191 @@ export function ExpenseHistory({
               ? busy ? "Consultando gastos…" : "Nenhuma cópia do histórico disponível."
               : query
                 ? "Nenhum gasto corresponde à busca."
-                : category
-                  ? "Nenhum gasto nesta categoria no período."
-                  : `Nenhum gasto em ${periodLabel ?? "seu histórico neste período"}.`}
+                : hasFilters
+                  ? "Nenhum gasto corresponde aos filtros aplicados."
+                  : category
+                    ? "Nenhum gasto nesta categoria no período."
+                    : `Nenhum gasto em ${periodLabel ?? "seu histórico neste período"}.`}
           </p>
+          {ready && hasAnyFilter && (
+            <button
+              type="button"
+              className="secondary"
+              onClick={() => {
+                setSearch("");
+                onClearFilters?.();
+                if (category) onClear();
+              }}
+            >
+              Limpar filtros
+            </button>
+          )}
         </div>
       ) : (
         <div className="expense-groups">
-          {Array.from(groups, ([date, expenses]) => (
-            <div className="expense-day" key={date}>
-              <h3><time dateTime={date}>{dateFormat.format(new Date(date + "T12:00:00"))}</time></h3>
-              <ul className="expense-list">
-                {expenses.map((row) => {
-                  const groupCount = row.installmentGroup
-                    ? (installmentCounts?.get(row.installmentGroup) ?? 0)
-                    : 0;
-                  const canDeleteGroup = Boolean(
-                    row.installmentGroup && groupCount > 1 && onDeleteGroup,
-                  );
-                  return (
-                  <li key={row.id} className="expense-item">
-                    <span
-                      className="expense-icon"
-                      data-tone={String(categoryTone(row.category))}
-                      aria-hidden="true"
-                    >
-                      <CategoryIcon icon={resolveCategoryIcon(row.category, categoryIcons)} size={18} />
-                    </span>
-                    <div className="expense-main">
-                      <h4 id={`${title}-${row.id}`}>{row.description}</h4>
-                      <div className="expense-meta">
-                        <span>{row.category}</span>
-                        {row.paymentMethod ? (
-                          <span className="expense-payment">
-                            {paymentMethodLabel(row.paymentMethod)}
-                          </span>
-                        ) : null}
-                        {row.installmentNumber && row.installmentTotal ? (
+          {Array.from(groups, ([date, expenses]) => {
+            const dayTotal = expenses.reduce((sum, item) => sum + item.amount, 0);
+            return (
+              <div className="expense-day" key={date}>
+                <div className="expense-day-header">
+                  <h3><time dateTime={date}>{formatDayHeader(date)}</time></h3>
+                  <span className="expense-day-total">{money(dayTotal)}</span>
+                </div>
+                <ul className="expense-list">
+                  {expenses.map((row) => {
+                    const isExpanded = expandedId === row.id;
+                    const drawerId = `${title}-drawer-${row.id}`;
+                    const groupCount = row.installmentGroup
+                      ? (installmentCounts?.get(row.installmentGroup) ?? 0)
+                      : 0;
+                    const canDeleteGroup = Boolean(
+                      row.installmentGroup && groupCount > 1 && onDeleteGroup,
+                    );
+                    return (
+                      <li
+                        key={row.id}
+                        className="expense-item"
+                        data-expanded={isExpanded ? "true" : undefined}
+                      >
+                        <div className="expense-row">
                           <span
-                            className="expense-installment"
-                            aria-label={`Parcela ${row.installmentNumber} de ${row.installmentTotal}`}
+                            className="expense-icon"
+                            data-tone={String(categoryTone(row.category))}
+                            aria-hidden="true"
                           >
-                            {row.installmentNumber}/{row.installmentTotal}
+                            <CategoryIcon icon={resolveCategoryIcon(row.category, categoryIcons)} size={18} />
                           </span>
-                        ) : null}
-                      </div>
-                    </div>
-                    <strong className="expense-amount">{money(row.amount)}</strong>
-                    {online && (
-                      deleting === row.id ? (
-                        <div className="expense-confirm">
-                          <span>
-                            {canDeleteGroup
-                              ? "Excluir esta parcela ou todo o parcelamento?"
-                              : "Excluir este gasto?"}
-                          </span>
-                          {canDeleteGroup ? (
-                            <>
+                          <div className="expense-main">
+                            <h4 id={`${title}-${row.id}`} className="expense-title">
                               <button
                                 type="button"
-                                className="danger"
-                                disabled={busy}
-                                onClick={() => void remove(row.id, true)}
-                              >Excluir só esta</button>
-                              <button
-                                type="button"
-                                className="danger"
-                                disabled={busy}
-                                onClick={() => void removeGroup(row.installmentGroup!)}
-                              >{`Excluir todas (${groupCount})`}</button>
-                            </>
-                          ) : (
-                            <button
-                              type="button"
-                              className="danger"
-                              disabled={busy}
-                              onClick={() => void remove(row.id)}
-                            >Sim, excluir</button>
-                          )}
-                          <button
-                            type="button"
-                            className="text"
-                            autoFocus
-                            disabled={busy}
-                            onClick={() => {
-                              setDeleting(null);
-                              setDeleteError("");
-                            }}
-                          >Cancelar</button>
-                          {deleteError && <p role="alert">{deleteError}</p>}
+                                className="expense-toggle"
+                                aria-expanded={isExpanded}
+                                aria-controls={drawerId}
+                                onClick={() => toggleExpanded(row.id)}
+                              >
+                                {row.description}
+                              </button>
+                            </h4>
+                            <div className="expense-meta">
+                              <span>{row.category}</span>
+                              {row.paymentMethod ? (
+                                <>
+                                  <span className="expense-meta-sep" aria-hidden="true">·</span>
+                                  <span className="expense-payment">
+                                    {paymentMethodLabel(row.paymentMethod)}
+                                  </span>
+                                </>
+                              ) : null}
+                              {row.installmentNumber && row.installmentTotal ? (
+                                <>
+                                  <span className="expense-meta-sep" aria-hidden="true">·</span>
+                                  <span
+                                    className="expense-installment"
+                                    aria-label={`Parcela ${row.installmentNumber} de ${row.installmentTotal}`}
+                                  >
+                                    {row.installmentNumber}/{row.installmentTotal}
+                                  </span>
+                                </>
+                              ) : null}
+                            </div>
+                          </div>
+                          <strong className="expense-amount">{money(row.amount)}</strong>
                         </div>
-                      ) : (
-                        <div className="expense-actions">
-                          <button
-                            type="button"
-                            className="text"
-                            aria-label="Editar"
-                            aria-describedby={`${title}-${row.id}`}
-                            disabled={busy}
-                            onClick={() => onEdit(row)}
-                          ><Icon name="edit" /></button>
-                          <button
-                            type="button"
-                            className="text expense-delete"
-                            aria-label="Excluir"
-                            aria-describedby={`${title}-${row.id}`}
-                            disabled={busy}
-                            ref={(button) => {
-                              if (button && deleteTrigger.current === row.id) {
-                                deleteTrigger.current = null;
-                                button.focus();
-                              }
-                            }}
-                            onClick={() => {
-                              deleteTrigger.current = row.id;
-                              setDeletedMessage("");
-                              setDeleteError("");
-                              setDeleting(row.id);
-                            }}
-                          ><Icon name="trash" /></button>
-                        </div>
-                      )
-                    )}
-                  </li>
-                  );
-                })}
-              </ul>
-            </div>
-          ))}
+                        {isExpanded && (
+                          <div id={drawerId} className="expense-drawer">
+                            {online ? (
+                              deleting === row.id ? (
+                                <div className="expense-confirm">
+                                  <span>
+                                    {canDeleteGroup
+                                      ? "Excluir esta parcela ou todo o parcelamento?"
+                                      : "Excluir este gasto?"}
+                                  </span>
+                                  {canDeleteGroup ? (
+                                    <>
+                                      <button
+                                        type="button"
+                                        className="danger"
+                                        disabled={busy}
+                                        onClick={() => void remove(row.id, true)}
+                                      >Excluir só esta</button>
+                                      <button
+                                        type="button"
+                                        className="danger danger-solid"
+                                        disabled={busy}
+                                        onClick={() => void removeGroup(row.installmentGroup!)}
+                                      >{`Excluir todas (${groupCount})`}</button>
+                                    </>
+                                  ) : (
+                                    <button
+                                      type="button"
+                                      className="danger danger-solid"
+                                      disabled={busy}
+                                      onClick={() => void remove(row.id)}
+                                    >Sim, excluir</button>
+                                  )}
+                                  <button
+                                    type="button"
+                                    className="secondary"
+                                    autoFocus
+                                    disabled={busy}
+                                    onClick={() => {
+                                      setDeleting(null);
+                                      setDeleteError("");
+                                    }}
+                                  >Cancelar</button>
+                                  {deleteError && <p role="alert">{deleteError}</p>}
+                                </div>
+                              ) : (
+                                <div className="expense-actions">
+                                  <button
+                                    type="button"
+                                    className="secondary"
+                                    aria-describedby={`${title}-${row.id}`}
+                                    disabled={busy}
+                                    onClick={() => onEdit(row)}
+                                  >
+                                    <Icon name="edit" size={16} />
+                                    <span>Editar</span>
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className="danger"
+                                    aria-describedby={`${title}-${row.id}`}
+                                    disabled={busy}
+                                    ref={(button) => {
+                                      if (button && deleteTrigger.current === row.id) {
+                                        deleteTrigger.current = null;
+                                        button.focus();
+                                      }
+                                    }}
+                                    onClick={() => {
+                                      deleteTrigger.current = row.id;
+                                      setDeletedMessage("");
+                                      setDeleteError("");
+                                      setDeleting(row.id);
+                                    }}
+                                  >
+                                    <Icon name="trash" size={16} />
+                                    <span>Excluir</span>
+                                  </button>
+                                </div>
+                              )
+                            ) : (
+                              <p className="expense-drawer-note">
+                                Modo offline — edição indisponível.
+                              </p>
+                            )}
+                          </div>
+                        )}
+                      </li>
+                    );
+                  })}
+                </ul>
+              </div>
+            );
+          })}
         </div>
       )}
     </section>

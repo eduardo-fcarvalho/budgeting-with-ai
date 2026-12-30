@@ -134,6 +134,50 @@ export function totals(rows: Expense[]) {
   );
 }
 
+export type HistoryFilters = {
+  categories?: string[];
+  paymentMethod?: PaymentMethod | "all";
+  installmentType?: "all" | "single" | "installment";
+  minAmount?: number | null;
+  maxAmount?: number | null;
+};
+
+export function filterHistoryExpenses(
+  rows: Expense[],
+  filters: HistoryFilters,
+): Expense[] {
+  const selectedCategories =
+    filters.categories && filters.categories.length > 0
+      ? new Set(filters.categories)
+      : null;
+  const payment =
+    filters.paymentMethod && filters.paymentMethod !== "all"
+      ? filters.paymentMethod
+      : null;
+  const installmentType = filters.installmentType ?? "all";
+  const min =
+    typeof filters.minAmount === "number" && Number.isFinite(filters.minAmount)
+      ? filters.minAmount
+      : null;
+  const max =
+    typeof filters.maxAmount === "number" && Number.isFinite(filters.maxAmount)
+      ? filters.maxAmount
+      : null;
+
+  return rows.filter((row) => {
+    if (selectedCategories && !selectedCategories.has(row.category)) return false;
+    if (payment && row.paymentMethod !== payment) return false;
+    const isInstallment = Boolean(
+      row.installmentGroup || (row.installmentTotal && row.installmentTotal > 1),
+    );
+    if (installmentType === "single" && isInstallment) return false;
+    if (installmentType === "installment" && !isInstallment) return false;
+    if (min !== null && row.amount < min) return false;
+    if (max !== null && row.amount > max) return false;
+    return true;
+  });
+}
+
 export function categoryTone(category: string): number {
   let hash = 2166136261;
   for (const letter of category) {

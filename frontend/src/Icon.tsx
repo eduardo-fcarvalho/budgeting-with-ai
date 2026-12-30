@@ -12,6 +12,8 @@ const paths = {
   close: "m6 6 12 12M18 6 6 18",
   chevronLeft: "m15 6-6 6 6 6",
   chevronRight: "m9 6 6 6-6 6",
+  chevronDown: "m6 9 6 6 6-6",
+  filter: "M4 5h16l-6 7v6l-4 2v-8z",
   calendar: "M4 6h16v14H4zm0 5h16M8 4v4m8-4v4",
   receipt: "M6 3l3 2 3-2 3 2 3-2v18l-3-2-3 2-3-2-3 2zm3 6h6m-6 4h6",
   check: "m5 12 4 4L19 6",
