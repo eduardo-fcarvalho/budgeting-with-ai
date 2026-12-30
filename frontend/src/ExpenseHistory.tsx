@@ -257,7 +257,7 @@ export function ExpenseHistory({
                                 type="button"
                                 className="expense-toggle"
                                 aria-expanded={isExpanded}
-                                aria-controls={drawerId}
+                                aria-controls={isExpanded ? drawerId : undefined}
                                 onClick={() => toggleExpanded(row.id)}
                               >
                                 {row.description}
@@ -276,17 +276,20 @@ export function ExpenseHistory({
                               {row.installmentNumber && row.installmentTotal ? (
                                 <>
                                   <span className="expense-meta-sep" aria-hidden="true">·</span>
-                                  <span
-                                    className="expense-installment"
-                                    aria-label={`Parcela ${row.installmentNumber} de ${row.installmentTotal}`}
-                                  >
-                                    {row.installmentNumber}/{row.installmentTotal}
+                                  <span className="expense-installment">
+                                    <span aria-hidden="true">
+                                      {row.installmentNumber}/{row.installmentTotal}
+                                    </span>
+                                    <span className="sr-only">
+                                      {`Parcela ${row.installmentNumber} de ${row.installmentTotal}`}
+                                    </span>
                                   </span>
                                 </>
                               ) : null}
                             </div>
                           </div>
                           <strong className="expense-amount">{money(row.amount)}</strong>
+                          <Icon name="chevronDown" size={16} className="expense-chevron" />
                         </div>
                         {isExpanded && (
                           <div id={drawerId} className="expense-drawer">
@@ -382,6 +385,11 @@ export function ExpenseHistory({
               </div>
             );
           })}
+          {recent && matchingRows.length > 4 && (
+            <p className="history-recent-note">
+              {`Mostrando 4 de ${matchingRows.length} gastos`}
+            </p>
+          )}
         </div>
       )}
     </section>

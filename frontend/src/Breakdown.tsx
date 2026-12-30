@@ -46,10 +46,7 @@ function formatBarAmount(amount: number, count: number) {
       ? `R$ ${compactNumber.format(amount / 100_000)}k`
       : `R$ ${compactNumber.format(amount / 100_000)} mil`;
   }
-  if (count >= 5 && amount % 100 === 0) {
-    return `R$ ${Math.trunc(amount / 100)}`;
-  }
-  if (count >= 6 && amount >= 10_000) {
+  if (count >= 5) {
     return `R$ ${Math.round(amount / 100)}`;
   }
   return money(amount);
@@ -281,7 +278,8 @@ export function Breakdown({
                       data-tone={tone}
                       data-active={isActive ? "true" : undefined}
                       aria-label={ariaLabel}
-                      aria-pressed={slice.isOther ? otherExpanded : opensHistory ? undefined : isActive}
+                      aria-expanded={slice.isOther ? otherExpanded : undefined}
+                      aria-pressed={slice.isOther ? undefined : opensHistory ? undefined : isActive}
                       onClick={handleActivate}
                       onKeyDown={(event) => activateOnKey(event, handleActivate)}
                     >
@@ -297,7 +295,7 @@ export function Breakdown({
                         x={centerX}
                         y={barY - 6}
                         textAnchor="middle"
-                        fontSize="12"
+                        fontSize="13"
                         className="bar-amount-label"
                       >
                         {amountText}
@@ -314,7 +312,7 @@ export function Breakdown({
                         x={centerX}
                         y={168}
                         textAnchor="middle"
-                        fontSize="12"
+                        fontSize="13"
                         className="bar-category-label"
                       >
                         {labelText}
@@ -334,7 +332,7 @@ export function Breakdown({
                   type="button"
                   className="legend-item legend-other-toggle"
                   aria-expanded={otherExpanded}
-                  aria-controls={otherListId}
+                  aria-controls={otherExpanded ? otherListId : undefined}
                   onClick={() => setShowOther((current) => !current)}
                 >
                   <span className="legend-details">

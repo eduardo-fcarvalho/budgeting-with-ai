@@ -35,6 +35,32 @@ export const CATEGORY_ICON_IDS = [
 
 export type CategoryIconId = (typeof CATEGORY_ICON_IDS)[number];
 
+export const CATEGORY_ICON_GROUPS: readonly {
+  readonly label: string;
+  readonly icons: readonly CategoryIconId[];
+}[] = [
+  {
+    label: "Alimentação & Compras",
+    icons: ["utensils", "coffee", "cart", "bag", "shirt", "gift"],
+  },
+  {
+    label: "Transporte & Casa",
+    icons: ["car", "bus", "fuel", "home", "bolt", "wifi"],
+  },
+  {
+    label: "Saúde & Bem-estar",
+    icons: ["heart", "pill", "dumbbell", "paw", "baby"],
+  },
+  {
+    label: "Lazer & Estudos",
+    icons: ["film", "music", "gamepad", "book", "graduation", "plane"],
+  },
+  {
+    label: "Serviços & Finanças",
+    icons: ["wrench", "phone", "laptop", "briefcase", "bank", "receipt", "tag"],
+  },
+];
+
 const allowedIcons = new Set<string>(CATEGORY_ICON_IDS);
 
 const labels: Record<CategoryIconId, string> = {

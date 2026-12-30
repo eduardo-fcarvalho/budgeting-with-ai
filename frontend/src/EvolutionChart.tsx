@@ -1,4 +1,4 @@
-import { useId, useState, type KeyboardEvent } from "react";
+import { useId, useRef, useState, type KeyboardEvent } from "react";
 import { CategoryDot } from "./Breakdown";
 import {
   evolutionSeries,
@@ -63,6 +63,7 @@ export function EvolutionChart({
   onSelectCategory?: (category: string) => void;
 }) {
   const titleId = useId();
+  const pointRefs = useRef(new Map<string, SVGGElement>());
   const [selectedPoint, setSelectedPoint] = useState<{
     seriesId: string;
     key: string;
@@ -94,7 +95,7 @@ export function EvolutionChart({
 
   const viewWidth = 340;
   const viewHeight = 176;
-  const padL = 56;
+  const padL = 64;
   const padR = 16;
   const padT = 16;
   const padB = 30;
@@ -105,10 +106,41 @@ export function EvolutionChart({
   const yMax = niceCeiling(maxAmount);
   const yTicks = [0, Math.round(yMax / 2), yMax];
   const xTickIndices = sampleTickIndices(buckets.length, 5);
-  const pointHitRadius =
+  const hitHalfW =
     buckets.length > 1
-      ? Math.min(18, Math.max(6, Math.floor(plotW / (buckets.length - 1) / 2)))
-      : 18;
+      ? Math.max(10, Math.min(22, plotW / (buckets.length - 1) / 2))
+      : 24;
+  const flatPoints = series.flatMap((entry) =>
+    entry.points.map((point) => ({
+      refKey: `${entry.id}-${point.key}`,
+      seriesId: entry.id,
+      key: point.key,
+    })),
+  );
+
+  function handlePointKeyDown(
+    event: KeyboardEvent<SVGGElement>,
+    refKey: string,
+    selectThisPoint: () => void,
+  ) {
+    const currentIndex = flatPoints.findIndex((item) => item.refKey === refKey);
+    if (currentIndex !== -1) {
+      let nextIndex: number | null = null;
+      if (event.key === "ArrowRight") nextIndex = Math.min(flatPoints.length - 1, currentIndex + 1);
+      else if (event.key === "ArrowLeft") nextIndex = Math.max(0, currentIndex - 1);
+      else if (event.key === "Home") nextIndex = 0;
+      else if (event.key === "End") nextIndex = flatPoints.length - 1;
+
+      if (nextIndex !== null) {
+        event.preventDefault();
+        const target = flatPoints[nextIndex];
+        setSelectedPoint({ seriesId: target.seriesId, key: target.key });
+        pointRefs.current.get(target.refKey)?.focus();
+        return;
+      }
+    }
+    activatePointOnKey(event, selectThisPoint);
+  }
 
   const xFor = (bucketIndex: number) =>
     buckets.length <= 1
@@ -159,7 +191,7 @@ export function EvolutionChart({
                   <text
                     x={padL - 8}
                     y={y + 4}
-                    fontSize="12"
+                    fontSize="13"
                     textAnchor="end"
                     className="evolution-axis-label"
                   >
@@ -184,7 +216,7 @@ export function EvolutionChart({
                   key={bucket.key}
                   x={xFor(bucketIndex)}
                   y={viewHeight - 8}
-                  fontSize="12"
+                  fontSize="13"
                   textAnchor={anchor}
                   className="evolution-axis-label"
                   aria-hidden="true"
@@ -221,6 +253,7 @@ export function EvolutionChart({
                   {entry.points.map((point) => {
                     const cx = xFor(point.bucketIndex);
                     const cy = yFor(point.amount);
+                    const refKey = `${entry.id}-${point.key}`;
                     const isActive =
                       activeSeries?.id === entry.id && activePoint?.key === point.key;
                     const selectThisPoint = () =>
@@ -228,9 +261,13 @@ export function EvolutionChart({
 
                     return (
                       <g
-                        key={`${entry.id}-${point.key}`}
+                        key={refKey}
+                        ref={(node) => {
+                          if (node) pointRefs.current.set(refKey, node);
+                          else pointRefs.current.delete(refKey);
+                        }}
                         role="button"
-                        tabIndex={0}
+                        tabIndex={isActive ? 0 : -1}
                         className="evolution-point"
                         data-tone={entry.tone}
                         data-active={isActive ? "true" : undefined}
@@ -239,10 +276,16 @@ export function EvolutionChart({
                         onClick={selectThisPoint}
                         onFocus={selectThisPoint}
                         onKeyDown={(event) =>
-                          activatePointOnKey(event, selectThisPoint)
+                          handlePointKeyDown(event, refKey, selectThisPoint)
                         }
                       >
-                        <circle cx={cx} cy={cy} r={pointHitRadius} className="evolution-point-hit" />
+                        <rect
+                          x={cx - hitHalfW}
+                          y={padT}
+                          width={hitHalfW * 2}
+                          height={plotH}
+                          className="evolution-point-hit"
+                        />
                         <circle
                           cx={cx}
                           cy={cy}

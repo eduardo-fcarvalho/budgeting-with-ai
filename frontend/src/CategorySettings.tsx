@@ -1,7 +1,7 @@
 import { useId, useRef, useState, type FormEvent } from "react";
 import { message } from "./api";
 import {
-  CATEGORY_ICON_IDS,
+  CATEGORY_ICON_GROUPS,
   CategoryIcon,
   categoryIconLabel,
   resolveCategoryIcon,
@@ -72,6 +72,11 @@ export function CategorySettings({ diary }: { diary: ReturnType<typeof useDiary>
     }
   }
 
+  function closePicker(category: string) {
+    setEditingCategory(null);
+    iconTriggers.current.get(category)?.focus();
+  }
+
   async function removeCategory(category: string) {
     if (disabled) return;
     setError("");
@@ -136,7 +141,7 @@ export function CategorySettings({ diary }: { diary: ReturnType<typeof useDiary>
                     data-tone={String(categoryTone(category))}
                     aria-label={`Alterar ícone da categoria ${category}`}
                     aria-expanded={isOpen}
-                    aria-controls={pickerId}
+                    aria-controls={isOpen ? pickerId : undefined}
                     disabled={disabled}
                     ref={(button) => {
                       if (button) iconTriggers.current.set(category, button);
@@ -205,20 +210,45 @@ export function CategorySettings({ diary }: { diary: ReturnType<typeof useDiary>
                     className="category-icon-picker"
                     role="group"
                     aria-label={`Escolher ícone para ${category}`}
+                    onKeyDown={(event) => {
+                      if (event.key === "Escape") {
+                        event.preventDefault();
+                        closePicker(category);
+                      }
+                    }}
                   >
-                    {CATEGORY_ICON_IDS.map((iconId) => (
+                    <div className="category-icon-picker-header">
+                      <span className="category-icon-picker-current">
+                        {`Ícone: ${categoryIconLabel(currentIcon)}`}
+                      </span>
                       <button
-                        key={iconId}
                         type="button"
-                        className="category-icon-option"
-                        aria-label={categoryIconLabel(iconId)}
-                        aria-pressed={currentIcon === iconId}
-                        title={categoryIconLabel(iconId)}
-                        disabled={disabled}
-                        onClick={() => void chooseIcon(category, iconId)}
+                        className="text category-icon-picker-close"
+                        onClick={() => closePicker(category)}
                       >
-                        <CategoryIcon icon={iconId} size={20} />
+                        Fechar
                       </button>
+                    </div>
+                    {CATEGORY_ICON_GROUPS.map((group) => (
+                      <div key={group.label} className="category-icon-group">
+                        <span className="category-icon-group-label">{group.label}</span>
+                        <div className="category-icon-grid">
+                          {group.icons.map((iconId) => (
+                            <button
+                              key={iconId}
+                              type="button"
+                              className="category-icon-option"
+                              aria-label={categoryIconLabel(iconId)}
+                              aria-pressed={currentIcon === iconId}
+                              title={categoryIconLabel(iconId)}
+                              disabled={disabled}
+                              onClick={() => void chooseIcon(category, iconId)}
+                            >
+                              <CategoryIcon icon={iconId} size={20} />
+                            </button>
+                          ))}
+                        </div>
+                      </div>
                     ))}
                   </div>
                 )}

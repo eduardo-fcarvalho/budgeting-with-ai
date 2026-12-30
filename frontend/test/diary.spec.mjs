@@ -955,7 +955,7 @@ test("sair revoga a sessão mesmo quando a cópia offline não pode ser apagada"
   await expect(page.getByRole("status")).toHaveText("Falha simulada na limpeza.");
   await expect(saved).toHaveCount(0);
   await login(page, "nova-conta@example.test");
-  await expect(page.getByRole("status")).toHaveText("Reconecte e sincronize a saída antes de entrar.");
+  await expect(page.getByRole("alert")).toHaveText("Reconecte e sincronize a saída antes de entrar.");
   expect(await historyStatus()).toBe(401);
 
   await page.evaluate(() => { window.allowHistoryDelete = true; });
@@ -2038,7 +2038,7 @@ test("convite com senhas diferentes mostra erro sem enviar resgate", async ({ pa
   await expect(page.getByRole("heading", { name: "Criar conta" })).toBeVisible();
   await fillInviteForm(page, "convidada-divergente@example.test", "senha-ficticia-1", "senha-ficticia-2");
   await page.getByRole("button", { name: "Criar conta" }).click();
-  await expect(page.getByRole("status")).toHaveText("As senhas não conferem.");
+  await expect(page.getByRole("alert")).toHaveText("As senhas não conferem.");
   expect(redeemCalls).toBe(0);
 });
 
@@ -2078,7 +2078,7 @@ test("convite inválido exibe mensagem amigável e mantém acesso ao login", asy
   );
   await page.getByRole("button", { name: "Criar conta" }).click();
   expect((await rejected).headers()["x-budgeting-error"]).toBe("invite-invalid");
-  await expect(page.getByRole("status")).toHaveText(
+  await expect(page.getByRole("alert")).toHaveText(
     "Este link de convite é inválido, expirou ou já foi usado.",
   );
   const existingAccount = page.getByRole("button", { name: "Já tenho conta" });
@@ -2136,7 +2136,7 @@ test("parcelamento manual cria parcelas mensais, exibe badge e não estoura mobi
 
   await expect(page.getByText("Gasto parcelado em 3x confirmado.")).toBeVisible();
   await expect(page.getByRole("heading", { name: "Curso fictício" })).toBeVisible();
-  await expect(page.getByLabel("Parcela 1 de 3")).toHaveText("1/3");
+  await expect(page.locator(".expense-installment", { hasText: "Parcela 1 de 3" })).toContainText("1/3");
   await expect(page.locator(".expense-amount").first()).toContainText("100,00");
 
   const pageOverflow = await page.evaluate(
@@ -2147,7 +2147,7 @@ test("parcelamento manual cria parcelas mensais, exibe badge e não estoura mobi
   await page.getByRole("button", { name: "Histórico", exact: true }).click();
   await page.getByRole("button", { name: "Próximo mês" }).click();
   await expect(page.getByRole("heading", { name: "Curso fictício" })).toBeVisible();
-  await expect(page.getByLabel("Parcela 2 de 3")).toHaveText("2/3");
+  await expect(page.locator(".expense-installment", { hasText: "Parcela 2 de 3" })).toContainText("2/3");
   await expect(page.locator(".summary > strong").or(page.locator(".expense-amount")).first()).toContainText("100,00");
 });
 
@@ -2189,12 +2189,12 @@ test("rascunho de voz com parcelas preenche o formulário e cria o parcelamento"
     "1ª de R$ 33,34 e 2 de R$ 33,33 · mar/2026 a mai/2026",
   );
   await page.getByRole("button", { name: "Confirmar 3 parcelas" }).click();
-  await expect(page.getByLabel("Parcela 1 de 3")).toHaveText("1/3");
+  await expect(page.locator(".expense-installment", { hasText: "Parcela 1 de 3" })).toContainText("1/3");
   await expect(page.locator(".expense-amount").first()).toContainText("33,34");
 
   await page.getByRole("button", { name: "Histórico", exact: true }).click();
   await page.getByRole("button", { name: "Próximo mês" }).click();
-  await expect(page.getByLabel("Parcela 2 de 3")).toHaveText("2/3");
+  await expect(page.locator(".expense-installment", { hasText: "Parcela 2 de 3" })).toContainText("2/3");
   await expect(page.locator(".expense-amount").first()).toContainText("33,33");
 });
 
@@ -2238,7 +2238,7 @@ test("edição individual de parcela preserva badge e aviso; exclusão permite s
   await page.getByLabel("Descrição", { exact: true }).fill("Bicicleta parcela 1");
   await page.getByRole("button", { name: "Salvar alterações" }).click();
   await expect(page.getByRole("heading", { name: "Bicicleta parcela 1" })).toBeVisible();
-  await expect(page.getByLabel("Parcela 1 de 3")).toHaveText("1/3");
+  await expect(page.locator(".expense-installment", { hasText: "Parcela 1 de 3" })).toContainText("1/3");
 
   await page.getByRole("button", { name: "Excluir" }).click();
   await expect(page.getByText("Excluir esta parcela ou todo o parcelamento?")).toBeVisible();
@@ -2249,7 +2249,7 @@ test("edição individual de parcela preserva badge e aviso; exclusão permite s
 
   await page.getByRole("button", { name: "Próximo mês" }).click();
   await expect(page.getByRole("heading", { name: "Bicicleta" })).toBeVisible();
-  await expect(page.getByLabel("Parcela 2 de 3")).toHaveText("2/3");
+  await expect(page.locator(".expense-installment", { hasText: "Parcela 2 de 3" })).toContainText("2/3");
 
   await page.getByRole("button", { name: "Bicicleta" }).click();
   await page.getByRole("button", { name: "Excluir" }).click();
@@ -2280,7 +2280,7 @@ test("forma de pagamento controla parcelas, exige seleção e detecta na descri�
   await editor.getByLabel("Descrição", { exact: true }).fill("Compra teste");
   await editor.getByLabel("Categoria", { exact: true }).selectOption("Casa");
   await editor.getByRole("button", { name: "Confirmar gasto" }).click();
-  await expect(editor.locator("#editor-payment-method")).toHaveAttribute("aria-invalid", "true");
+  await expect(editor.locator("#editor-payment-method")).toHaveAttribute("data-invalid", "true");
   await expect(editor.getByText("Selecione a forma de pagamento.")).toBeVisible();
 
   await editor.getByRole("button", { name: "Pix" }).click();
@@ -2382,7 +2382,7 @@ test("edição de gasto antigo sem pagamento converte à vista em parcelado e tr
   await expect(page.getByText("Gasto parcelado em 4x salvo.")).toBeVisible();
   const convertedRow = page.getByRole("listitem").filter({ has: page.getByRole("heading", { name: "Geladeira antiga" }) });
   await expect(convertedRow.locator(".expense-payment")).toHaveText("Crédito");
-  await expect(convertedRow.getByLabel("Parcela 1 de 4")).toHaveText("1/4");
+  await expect(convertedRow.locator(".expense-installment", { hasText: "Parcela 1 de 4" })).toContainText("1/4");
   await expect(convertedRow.locator(".expense-amount")).toContainText("300,00");
 });
 
@@ -2653,7 +2653,7 @@ test("Ajustes cria categoria com ícone automático e permite trocar o ícone ma
   await expect(trigger).toHaveAttribute("aria-expanded", "true");
 
   const picker = page.getByRole("group", { name: "Escolher ícone para Cuidados do Rex" });
-  await expect(picker.getByRole("button")).toHaveCount(30);
+  await expect(picker.locator(".category-icon-option")).toHaveCount(30);
   const putIcon = page.waitForResponse((response) =>
     response.request().method() === "PUT" && response.url().includes("/api/categories/"),
   );
@@ -3276,4 +3276,215 @@ test("busca no Histórico sincroniza com EvolutionChart, Limpar filtros limpa a 
     "O valor mínimo não pode ser maior que o máximo.",
   );
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
+});
+
+test("EvolutionChart usa roving tabindex com 1 parada de Tab e navegação por setas", async ({ page }) => {
+  account = null;
+  const email = "roving-evolution@example.test";
+  profiles.set(
+    email,
+    new Map([
+      ["e1", { id: "e1", description: "Padaria", amount: 1500, date: "2026-03-02", category: "Café", paymentMethod: "pix" }],
+      ["e2", { id: "e2", description: "Mercado", amount: 8500, date: "2026-03-08", category: "Mercado", paymentMethod: "debit" }],
+      ["e3", { id: "e3", description: "Jantar", amount: 12000, date: "2026-03-14", category: "Alimentação", paymentMethod: "credit" }],
+    ]),
+  );
+  accountCategories.set(email, new Set(["Café", "Mercado", "Alimentação"]));
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.clock.setFixedTime(new Date(2026, 2, 15, 12));
+  await page.goto(url + "/#historico");
+  await login(page, email);
+
+  const chart = page.getByRole("region", { name: "Evolução no período" });
+  const points = chart.locator(".evolution-point");
+  await expect(points).toHaveCount(3);
+  await expect(chart.locator('.evolution-point[tabindex="0"]')).toHaveCount(1);
+  await expect(chart.locator('.evolution-point[tabindex="-1"]')).toHaveCount(2);
+
+  const activePoint = chart.locator('.evolution-point[tabindex="0"]');
+  await activePoint.focus();
+  await expect(chart.locator(".evolution-readout")).toContainText("14/03");
+
+  await page.keyboard.press("ArrowLeft");
+  await expect(points.nth(1)).toBeFocused();
+  await expect(points.nth(1)).toHaveAttribute("tabindex", "0");
+  await expect(chart.locator(".evolution-readout")).toContainText("08/03");
+
+  await page.keyboard.press("ArrowLeft");
+  await expect(points.nth(0)).toBeFocused();
+  await expect(chart.locator(".evolution-readout")).toContainText("02/03");
+
+  await page.keyboard.press("ArrowRight");
+  await expect(points.nth(1)).toBeFocused();
+  await expect(chart.locator(".evolution-readout")).toContainText("08/03");
+
+  await page.keyboard.press("End");
+  await expect(points.nth(2)).toBeFocused();
+  await page.keyboard.press("Home");
+  await expect(points.nth(0)).toBeFocused();
+
+  await page.keyboard.press("Tab");
+  await expect(chart.locator(".evolution-point:focus")).toHaveCount(0);
+});
+
+test("higiene WAI-ARIA em Início, Histórico, Editor e Ajustes (sem aria-controls órfão, aria-invalid em group ou aria-label em span)", async ({ page }) => {
+  account = null;
+  const email = "aria-hygiene@example.test";
+  profiles.set(
+    email,
+    new Map([
+      ["a1", { id: "a1", description: "Notebook", amount: 50000, date: "2026-03-01", category: "Tecnologia", paymentMethod: "credit", installmentNumber: 1, installmentTotal: 3, installmentGroup: "grp-1" }],
+      ["a2", { id: "a2", description: "Almoço", amount: 4000, date: "2026-03-02", category: "Alimentação", paymentMethod: "pix" }],
+      ["a3", { id: "a3", description: "Ônibus", amount: 600, date: "2026-03-03", category: "Transporte", paymentMethod: "cash" }],
+      ["a4", { id: "a4", description: "Livro", amount: 5000, date: "2026-03-04", category: "Educação", paymentMethod: "debit" }],
+      ["a5", { id: "a5", description: "Cinema", amount: 3500, date: "2026-03-05", category: "Lazer", paymentMethod: "pix" }],
+      ["a6", { id: "a6", description: "Farmácia", amount: 2500, date: "2026-03-06", category: "Saúde", paymentMethod: "debit" }],
+      ["a7", { id: "a7", description: "Ração", amount: 8000, date: "2026-03-07", category: "Pets", paymentMethod: "pix" }],
+    ]),
+  );
+  accountCategories.set(email, new Set(["Tecnologia", "Alimentação", "Transporte", "Educação", "Lazer", "Saúde", "Pets"]));
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.clock.setFixedTime(new Date(2026, 2, 15, 12));
+  await page.goto(url);
+  await login(page, email);
+
+  const checkAriaHygiene = async () => {
+    return page.evaluate(() => {
+      const orphanControls = Array.from(document.querySelectorAll("[aria-controls]"))
+        .filter((el) => !document.getElementById(el.getAttribute("aria-controls")))
+        .map((el) => el.getAttribute("aria-controls"));
+      const invalidGroups = document.querySelectorAll('[role="group"][aria-invalid]').length;
+      const labelledSpans = Array.from(document.querySelectorAll("span[aria-label]:not([role])")).length;
+      return { orphanControls, invalidGroups, labelledSpans };
+    });
+  };
+
+  expect(await checkAriaHygiene()).toEqual({ orphanControls: [], invalidGroups: 0, labelledSpans: 0 });
+
+  await page.getByRole("button", { name: "Alternar para gráfico de barras" }).click();
+  const outrasBar = page.locator(".bar-column", { hasText: "Outras" });
+  await expect(outrasBar).toHaveAttribute("aria-expanded", "false");
+  await expect(outrasBar).not.toHaveAttribute("aria-pressed");
+  expect(await checkAriaHygiene()).toEqual({ orphanControls: [], invalidGroups: 0, labelledSpans: 0 });
+
+  await page.getByRole("button", { name: "Histórico", exact: true }).click();
+  expect(await checkAriaHygiene()).toEqual({ orphanControls: [], invalidGroups: 0, labelledSpans: 0 });
+  await page.getByRole("button", { name: /^Filtros/ }).click();
+  await page.locator("#history-advanced-filters").getByRole("button", { name: "Pix" }).click();
+  expect(await checkAriaHygiene()).toEqual({ orphanControls: [], invalidGroups: 0, labelledSpans: 0 });
+
+  await page.getByRole("button", { name: "Ajustes" }).click();
+  expect(await checkAriaHygiene()).toEqual({ orphanControls: [], invalidGroups: 0, labelledSpans: 0 });
+
+  await page.getByRole("button", { name: "Novo gasto" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Preencher manualmente" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Confirmar gasto" }).click();
+  expect(await checkAriaHygiene()).toEqual({ orphanControls: [], invalidGroups: 0, labelledSpans: 0 });
+});
+
+test("ExpenseEditor limita chips rápidos a 4 com CategoryIcon e oferece presets 2x/3x/6x/12x", async ({ page }) => {
+  account = null;
+  const email = "editor-lote2@example.test";
+  profiles.set(email, new Map());
+  accountCategories.set(
+    email,
+    new Set(["Alimentação", "Casa", "Educação", "Lazer", "Saúde", "Transporte"]),
+  );
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.clock.setFixedTime(new Date(2026, 2, 15, 12));
+  await page.goto(url);
+  await login(page, email);
+
+  await page.getByRole("button", { name: "Novo gasto" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Preencher manualmente" }).click();
+  const editor = page.getByRole("dialog", { name: "Novo gasto" });
+
+  const quickChips = editor.locator(".editor-categories button");
+  await expect(quickChips).toHaveCount(4);
+  await expect(editor.locator(".editor-categories button svg[data-icon]")).toHaveCount(4);
+  await expect(editor.locator(".editor-categories .category-dot")).toHaveCount(0);
+
+  await editor.getByLabel("Categoria", { exact: true }).selectOption("Transporte");
+  await expect(quickChips).toHaveCount(4);
+  await expect(quickChips.first()).toContainText("Transporte");
+  await expect(quickChips.first()).toHaveAttribute("aria-pressed", "true");
+
+  await editor.getByRole("button", { name: "Crédito" }).click();
+  const presets = editor.getByRole("group", { name: "Parcelas rápidas" });
+  await expect(presets.getByRole("button")).toHaveCount(4);
+  await presets.getByRole("button", { name: "6x" }).click();
+  await expect(editor.getByLabel("Parcelas", { exact: true })).toHaveValue("6");
+  await expect(presets.getByRole("button", { name: "6x" })).toHaveAttribute("aria-pressed", "true");
+  await presets.getByRole("button", { name: "12x" }).click();
+  await expect(editor.getByLabel("Parcelas", { exact: true })).toHaveValue("12");
+  await expect(presets.getByRole("button", { name: "12x" })).toHaveAttribute("aria-pressed", "true");
+});
+
+test("CategorySettings agrupa picker de ícones e fecha com Escape ou Fechar restaurando foco", async ({ page }) => {
+  account = null;
+  const email = "picker-lote2@example.test";
+  profiles.set(email, new Map());
+  accountCategories.set(email, new Set(["Alimentação", "Casa"]));
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(url + "/#ajustes");
+  await login(page, email);
+
+  const trigger = page.getByRole("button", { name: "Alterar ícone da categoria Alimentação" });
+  await trigger.click();
+  const picker = page.getByRole("group", { name: "Escolher ícone para Alimentação" });
+  await expect(picker).toBeVisible();
+  await expect(picker.locator(".category-icon-group")).toHaveCount(5);
+  await expect(picker.locator(".category-icon-picker-current")).toContainText("Ícone:");
+
+  await picker.getByRole("button", { name: "Café e padaria" }).focus();
+  await page.keyboard.press("Escape");
+  await expect(picker).toHaveCount(0);
+  await expect(trigger).toBeFocused();
+
+  await trigger.click();
+  await expect(picker).toBeVisible();
+  await picker.getByRole("button", { name: "Fechar" }).click();
+  await expect(picker).toHaveCount(0);
+  await expect(trigger).toBeFocused();
+});
+
+test("Login com erro usa role=alert, Gastos recentes mostra corte e Ajustes oferece Seguir sistema", async ({ page }) => {
+  account = null;
+  const email = "lote2-ux@example.test";
+  profiles.set(
+    email,
+    new Map([
+      ["r1", { id: "r1", description: "Item 1", amount: 1000, date: "2026-03-15", category: "Casa", paymentMethod: "pix" }],
+      ["r2", { id: "r2", description: "Item 2", amount: 2000, date: "2026-03-14", category: "Casa", paymentMethod: "pix" }],
+      ["r3", { id: "r3", description: "Item 3", amount: 3000, date: "2026-03-13", category: "Casa", paymentMethod: "pix" }],
+      ["r4", { id: "r4", description: "Item 4", amount: 4000, date: "2026-03-12", category: "Casa", paymentMethod: "pix" }],
+      ["r5", { id: "r5", description: "Item 5", amount: 5000, date: "2026-03-11", category: "Casa", paymentMethod: "pix" }],
+    ]),
+  );
+  accountCategories.set(email, new Set(["Casa"]));
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.clock.setFixedTime(new Date(2026, 2, 15, 12));
+  await page.goto(url);
+
+  await page.route(url + "/api/login", (route) =>
+    route.fulfill({ status: 401, contentType: "application/json", body: JSON.stringify({}) }),
+  );
+  await page.getByLabel("E-mail").fill(email);
+  await page.getByLabel("Senha").fill("errada");
+  await page.getByRole("button", { name: "Entrar no Ecoa" }).click();
+  await expect(page.locator(".auth-error[role='alert']")).toBeVisible();
+  await page.unroute(url + "/api/login");
+
+  await login(page, email);
+  await expect(page.getByText("Mostrando 4 de 5 gastos")).toBeVisible();
+  await expect(page.locator(".expense-row .expense-chevron")).toHaveCount(4);
+
+  await page.getByRole("button", { name: "Ajustes" }).click();
+  await expect(page.getByRole("button", { name: "Seguir sistema" })).toHaveCount(0);
+  await page.getByRole("button", { name: "Tema escuro" }).click();
+  const followSystem = page.getByRole("button", { name: "Seguir sistema" });
+  await expect(followSystem).toBeVisible();
+  await followSystem.click();
+  await expect(followSystem).toHaveCount(0);
+  expect(await page.evaluate(() => localStorage.getItem("budgeting-theme"))).toBeNull();
 });

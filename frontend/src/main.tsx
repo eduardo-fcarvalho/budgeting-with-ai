@@ -75,14 +75,17 @@ function Login({ diary }: { diary: Diary }) {
             />
           </label>
           <button type="submit" className="primary" disabled={diary.busy}>
-            Entrar no Ecoa
+            {diary.busy ? "Entrando…" : "Entrar no Ecoa"}
           </button>
         </form>
-        {(error || diary.notice) && (
-          <p role="status">{error || diary.notice}</p>
+        {error && (
+          <p className="auth-error" role="alert">{error}</p>
+        )}
+        {diary.notice && (
+          <p role="status">{diary.notice}</p>
         )}
         {!diary.online && !diary.busy && (
-          <button className="text" onClick={() => {
+          <button type="button" className="text" onClick={() => {
             setError("");
             void diary.refresh();
           }}>
@@ -530,15 +533,20 @@ function Book({ diary }: { diary: Diary }) {
                     type="button"
                     className="secondary filter-drawer-toggle"
                     aria-expanded={filtersOpen}
-                    aria-controls="history-advanced-filters"
+                    aria-controls={filtersOpen ? "history-advanced-filters" : undefined}
                     onClick={() => setFiltersOpen((current) => !current)}
                   >
                     <Icon name="filter" size={16} />
                     <span>Filtros</span>
                     {activeHiddenFilters > 0 && (
-                      <span className="filter-badge" aria-label={`${activeHiddenFilters} ativos`}>
-                        {activeHiddenFilters}
-                      </span>
+                      <>
+                        <span className="filter-badge" aria-hidden="true">
+                          {activeHiddenFilters}
+                        </span>
+                        <span className="sr-only">
+                          {`${activeHiddenFilters} ${activeHiddenFilters === 1 ? "filtro ativo" : "filtros ativos"}`}
+                        </span>
+                      </>
                     )}
                   </button>
                   {hasHistoryFilters && (
@@ -651,7 +659,7 @@ function Book({ diary }: { diary: Diary }) {
                   <h2 id="appearance-title">Aparência</h2>
                   <p>Escolha o tema deste aparelho.</p>
                 </div>
-                <ThemeToggle />
+                <ThemeToggle allowSystemReset />
               </section>
               {installPrompt.canInstall && (
                 <section className="settings-install" aria-labelledby="install-title">
@@ -861,8 +869,11 @@ function InviteSignup({
             Criar conta
           </button>
         </form>
-        {(error || diary.notice) && (
-          <p role="status">{error || diary.notice}</p>
+        {error && (
+          <p className="auth-error" role="alert">{error}</p>
+        )}
+        {diary.notice && (
+          <p role="status">{diary.notice}</p>
         )}
         <button type="button" className="text" onClick={onCancel}>
           Já tenho conta

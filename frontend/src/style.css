@@ -165,6 +165,7 @@ button:disabled, button[aria-disabled="true"] { cursor: default; opacity: 0.6; }
 :root[data-theme="dark"] .danger:hover:not(:disabled) { filter: brightness(1.12); }
 .danger.danger-solid { background: var(--danger-solid-bg); color: var(--danger-solid-ink); }
 .theme-toggle { width: 44px; min-width: 44px; min-height: 44px; flex: 0 0 44px; padding: 0; border-radius: var(--radius-pill); }
+.theme-controls { display: flex; align-items: center; gap: var(--space-2); flex: none; }
 
 input:not([type="checkbox"]):not([type="radio"]),
 select {
@@ -211,6 +212,7 @@ select {
   margin: 0 0 var(--space-4);
 }
 .notice { color: var(--warning-ink); background: var(--warning-bg); }
+:root[data-theme="dark"] .notice .text { color: var(--warning-ink); }
 .success-banner {
   display: flex;
   flex-wrap: wrap;
@@ -329,6 +331,9 @@ select {
 .category-icon-trigger[aria-expanded="true"] {
   box-shadow: 0 0 0 2px var(--surface), 0 0 0 4px var(--cobalt);
 }
+:root[data-theme="dark"] .category-icon-trigger[aria-expanded="true"] {
+  box-shadow: 0 0 0 2px var(--surface), 0 0 0 4px var(--cobalt-text);
+}
 .category-item-name {
   flex: 1 1 auto;
   min-width: 0;
@@ -376,12 +381,42 @@ select {
 }
 .category-icon-picker {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(44px, 1fr));
-  gap: 0.4rem;
-  padding: 0.65rem;
+  gap: 0.75rem;
+  padding: 0.75rem;
   border-radius: var(--radius-control);
   background: var(--page);
   border: 1px solid var(--line);
+}
+.category-icon-picker-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+.category-icon-picker-current {
+  font-size: 0.8125rem;
+  font-weight: 600;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+.category-icon-picker-close {
+  flex: none;
+  min-height: 44px;
+  padding: 0.5rem 0.75rem;
+}
+.category-icon-group {
+  display: grid;
+  gap: 0.35rem;
+}
+.category-icon-group-label {
+  font-size: 0.75rem;
+  font-weight: 600;
+  color: var(--muted);
+}
+.category-icon-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(44px, 1fr));
+  gap: 0.4rem;
 }
 .category-icon-option {
   display: inline-grid;
@@ -497,6 +532,15 @@ select {
 .login form { display: grid; gap: var(--space-4); }
 .login form .primary { width: 100%; }
 .login [role="status"] { color: var(--muted); overflow-wrap: anywhere; }
+.auth-error {
+  margin: var(--space-3) 0 0;
+  padding: 0.75rem 1rem;
+  border-radius: var(--radius-control);
+  background: var(--danger-bg);
+  color: var(--danger-ink);
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
 
 .choice-sheet {
   width: min(calc(100% - 1.5rem), 26rem);

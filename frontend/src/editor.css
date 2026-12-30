@@ -91,6 +91,30 @@
   color: var(--muted);
   font-size: 0.8125rem;
 }
+.editor-installment-presets {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 0.5rem;
+}
+.editor-installment-presets button {
+  min-height: 44px;
+  padding: 0.5rem 0.4rem;
+  background: var(--soft);
+  color: var(--ink);
+  border-radius: var(--radius-pill);
+  font-size: 0.8125rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}
+.editor-installment-presets button:hover:not(:disabled) { background: var(--soft-hover); }
+.editor-installment-presets button[aria-pressed="true"] {
+  background: var(--cobalt);
+  color: var(--cobalt-ink);
+}
+:root[data-theme="dark"] .editor-installment-presets button[aria-pressed="true"] {
+  box-shadow: inset 0 0 0 1.5px var(--cobalt-text);
+}
 .editor-installment-preview,
 .editor-installment-note,
 .editor-installment-convert {
@@ -114,7 +138,7 @@
   gap: 0.5rem;
   border-radius: var(--radius-pill);
 }
-.editor-payment-methods[aria-invalid="true"] {
+.editor-payment-methods[data-invalid="true"] {
   outline: 2px solid var(--editor-danger);
   outline-offset: 2px;
 }
@@ -136,6 +160,9 @@
 .editor-payment-methods button[aria-pressed="true"] {
   background: var(--cobalt);
   color: var(--cobalt-ink);
+}
+:root[data-theme="dark"] .editor-payment-methods button[aria-pressed="true"] {
+  box-shadow: inset 0 0 0 1.5px var(--cobalt-text);
 }
 .editor-payment-hint {
   color: var(--muted);
@@ -173,10 +200,14 @@
   overflow-wrap: anywhere;
 }
 
+.editor-categories button svg { flex: none; }
 .editor-categories button:hover:not(:disabled) { background: var(--soft-hover); }
 .editor-categories button[aria-pressed="true"] {
   background: var(--cobalt);
   color: var(--cobalt-ink);
+}
+:root[data-theme="dark"] .editor-categories button[aria-pressed="true"] {
+  box-shadow: inset 0 0 0 1.5px var(--cobalt-text);
 }
 .editor-category-hint { color: var(--muted); font-size: 0.8125rem; overflow-wrap: anywhere; }
 .editor-empty-categories {
