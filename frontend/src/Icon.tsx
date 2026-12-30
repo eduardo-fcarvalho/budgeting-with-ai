@@ -3,6 +3,8 @@ const paths = {
   history: "M4 11a8 8 0 1 1 1.7 6.6M4 6v5h5m3-3v4l3 2",
   plus: "M12 5v14M5 12h14",
   chart: "M4 4v16h16M8 15v2m4-6v6m4-9v9m4-12v12",
+  donut: "M12 4a8 8 0 1 0 8 8 8 8 0 0 0-8-8zM12 8a4 4 0 1 0 4 4 4 4 0 0 0-4-4zM12 4v4M16 12h4",
+  bars: "M4 20h16M6 12h3v8H6zM10.5 6h3v14h-3zM15 10h3v10h-3z",
   settings: "M4 6h16M4 12h16M4 18h16M8 4v4m8 2v4m-6 2v4",
   mic: "M9 5a3 3 0 0 1 6 0v6a3 3 0 0 1-6 0zm-3 6a6 6 0 0 0 12 0m-6 6v4m-3 0h6",
   edit: "M13.5 5.5l5 5M4 20l1-5L16 4a2 2 0 0 1 3 0l1 1a2 2 0 0 1 0 3L9 19z",

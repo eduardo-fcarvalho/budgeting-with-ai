@@ -1031,7 +1031,7 @@ test("totais por categoria acompanham o período e filtram o histórico", async 
   await expect(groceries).toHaveCount(0);
   await expect(food).toContainText("70,00");
   await expect(transport).toContainText("12,5%");
-  await expect(categories.getByRole("button")).toHaveCount(2);
+  await expect(categories.locator(".legend").getByRole("button")).toHaveCount(2);
 
   await page.getByRole("button", { name: "Diário", exact: true }).click();
   await expect(lunch).toBeVisible();
@@ -1164,8 +1164,8 @@ test("navegação responsiva, foco do editor e movimento reduzido", async ({ pag
   const nav = page.getByRole("navigation", { name: "Navegação principal" });
   const add = nav.getByRole("button", { name: "Novo gasto" });
   await expect(add).toBeEnabled();
-  await expect(page.locator(".category-donut")).toHaveCount(0);
-  await expect(page.locator(".bar-value")).toHaveCount(6);
+  await expect(page.locator(".category-donut-svg")).toHaveCount(1);
+  await expect(page.locator(".legend-other-toggle")).toContainText("Outras (1 categoria)");
   for (const width of [320, 375, 390, 430, 768, 1024, 1440]) {
     await page.setViewportSize({ width, height: 852 });
     const bounds = await add.boundingBox();
@@ -1183,6 +1183,7 @@ test("navegação responsiva, foco do editor e movimento reduzido", async ({ pag
     parseFloat(getComputedStyle(element).animationDuration)
   );
   expect(duration).toBeLessThan(0.001);
+  await page.locator(".legend-other-toggle").click();
   const marketCategory = page.getByRole("button", { name: /Ver gastos de Mercado no histórico/ });
   await marketCategory.focus();
   await page.keyboard.press("Enter");
@@ -2351,4 +2352,134 @@ test("histórico exibe selos de pagamento e busca por pagamento", async ({ page 
   await search.fill("dinheiro");
   await expect(page.getByRole("heading", { name: "Feira" })).toBeVisible();
   await expect(page.getByRole("heading", { name: "Livraria" })).toHaveCount(0);
+});
+
+test("Por categoria alterna Donut e Barras SVG por ícone único, agrupa Outras e não estoura 390px", async ({ page }) => {
+  account = null;
+  const email = "graficos-categoria@example.test";
+  const date = "2026-03-15";
+  const fixtures = [
+    ["Alimentação", 7000],
+    ["Casa", 6000],
+    ["Transporte", 5000],
+    ["Lazer", 4000],
+    ["Saúde", 3000],
+    ["Café", 2000],
+    ["Oficina", 1000],
+  ];
+  profiles.set(
+    email,
+    new Map(
+      fixtures.map(([category, amount], index) => [
+        `cat-${index}`,
+        { id: `cat-${index}`, description: `Despesa de ${category}`, amount, date, category },
+      ]),
+    ),
+  );
+  accountCategories.set(email, new Set(fixtures.map(([category]) => category)));
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.clock.setFixedTime(new Date(2026, 2, 15, 12));
+  await page.goto(url);
+  await login(page, email);
+
+  const section = page.getByRole("region", { name: "Por categoria" });
+  const toggle = section.getByRole("button", { name: "Alternar para gráfico de barras" });
+  await expect(toggle).toBeVisible();
+  await expect(toggle).toHaveAttribute("aria-pressed", "false");
+  await expect(section).not.toContainText("Donut");
+  await expect(section).not.toContainText("Torres");
+
+  const toggleBox = await toggle.boundingBox();
+  expect(toggleBox.width).toBeGreaterThanOrEqual(44);
+  expect(toggleBox.height).toBeGreaterThanOrEqual(44);
+
+  await expect(section.locator(".category-donut-svg")).toBeVisible();
+  await expect(section.locator(".category-donut-center")).toContainText("7");
+  await expect(section.locator(".category-donut-center")).toContainText("categorias");
+  await expect(section.locator("[style]")).toHaveCount(0);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
+
+  await toggle.click();
+  const toDonut = section.getByRole("button", { name: "Alternar para gráfico circular" });
+  await expect(toDonut).toHaveAttribute("aria-pressed", "true");
+  await expect(section.locator(".category-bars-svg")).toBeVisible();
+  await expect(section.locator(".bar-column")).toHaveCount(6);
+  const barLabels = await section.locator(".bar-category-label").allTextContents();
+  expect(barLabels).toContain("Casa");
+  expect(barLabels).toContain("Lazer");
+  expect(barLabels).toContain("Outras");
+  const barAmounts = await section.locator(".bar-amount-label").allTextContents();
+  for (const label of barAmounts) {
+    expect(label).toContain("R$");
+  }
+  await expect(section.locator("[style]")).toHaveCount(0);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
+
+  const otherToggle = section.locator(".legend-other-toggle");
+  await expect(otherToggle).toHaveAttribute("aria-expanded", "false");
+  await expect(otherToggle).toContainText("Outras (2 categorias)");
+  await otherToggle.click();
+  await expect(otherToggle).toHaveAttribute("aria-expanded", "true");
+
+  const office = section.getByRole("button", { name: /Filtrar gastos recentes por Oficina/ });
+  await expect(office).toBeVisible();
+  await office.click();
+  await expect(office).toHaveAttribute("aria-pressed", "true");
+  await expect(page.getByRole("heading", { name: "Despesa de Oficina" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Despesa de Casa" })).toHaveCount(0);
+});
+
+test("gráfico de evolução no Histórico exibe 1 linha total, responde a teclado/clique e cabe em 390px com 16 dias", async ({ page }) => {
+  account = null;
+  const email = "evolucao-historico@example.test";
+  const entries = new Map();
+  for (let day = 1; day <= 16; day++) {
+    const padded = String(day).padStart(2, "0");
+    const category = day % 2 === 0 ? "Transporte" : "Alimentação";
+    entries.set(`d-${day}`, {
+      id: `d-${day}`,
+      description: `Gasto dia ${day}`,
+      amount: day * 1000,
+      date: `2026-03-${padded}`,
+      category,
+    });
+  }
+  profiles.set(email, entries);
+  accountCategories.set(email, new Set(["Alimentação", "Transporte"]));
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.clock.setFixedTime(new Date(2026, 2, 16, 12));
+  await page.goto(url + "/#historico");
+  await login(page, email);
+
+  const chart = page.getByRole("region", { name: "Evolução no período" });
+  await expect(chart).toBeVisible();
+  await expect(chart.locator(".evolution-line")).toHaveCount(1);
+  await expect(chart.locator(".evolution-legend")).toHaveCount(0);
+  await expect(chart.locator("[style]")).toHaveCount(0);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
+
+  const readout = chart.locator(".evolution-readout");
+  await expect(readout).toContainText("16/03");
+  await expect(readout).toContainText("Total");
+  await expect(readout).toContainText("160,00");
+
+  const firstPoint = chart.getByRole("button", { name: /Total, 01\/03\/2026: R\$\s*10,00/ });
+  await firstPoint.focus();
+  await page.keyboard.press("Enter");
+  await expect(readout).toContainText("01/03");
+  await expect(readout).toContainText("10,00");
+
+  const midPoint = chart.getByRole("button", { name: /Total, 08\/03\/2026: R\$\s*80,00/ });
+  await midPoint.click();
+  await expect(readout).toContainText("08/03");
+  await expect(readout).toContainText("80,00");
+
+  await page.getByRole("button", { name: "Análises" }).click();
+  await page.getByRole("button", { name: /Ver gastos de Transporte no histórico/ }).click();
+  await expect(page).toHaveURL(/#historico$/);
+
+  await expect(chart.locator(".evolution-line")).toHaveCount(1);
+  await expect(chart.locator(".evolution-legend")).toContainText("Transporte");
+  await expect(readout).toContainText("Transporte");
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
 });

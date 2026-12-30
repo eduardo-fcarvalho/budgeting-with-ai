@@ -5,6 +5,7 @@ import { AppShell, Brand, type Screen } from "./AppShell";
 import { Breakdown } from "./Breakdown";
 import { CategorySettings } from "./CategorySettings";
 import { localDate, periodBounds, periodRows, totals, type Expense, type Period } from "./domain";
+import { EvolutionChart } from "./EvolutionChart";
 import { ExpenseEditor } from "./ExpenseEditor";
 import { ExpenseHistory } from "./ExpenseHistory";
 import { Icon } from "./Icon";
@@ -262,6 +263,9 @@ function Book({ diary }: { diary: Diary }) {
     }
   }
   const rows = periodRows(expenses, period, date);
+  const filteredHistoryRows = historyCategory
+    ? rows.filter((row) => row.category === historyCategory)
+    : rows;
   const groups = totals(rows);
   const total = groups.reduce((sum, [, value]) => sum + value, 0);
   const ready = Boolean(data);
@@ -357,6 +361,14 @@ function Book({ diary }: { diary: Diary }) {
           {screen === "history" && (
             <>
               <div className="period-panel"><PeriodControls {...controls} /></div>
+              <EvolutionChart
+                rows={filteredHistoryRows}
+                period={period}
+                selectedCategories={historyCategory ? [historyCategory] : []}
+                onSelectCategory={(category) =>
+                  setHistoryCategory(historyCategory === category ? null : category)
+                }
+              />
               {expenseHistory()}
               <SyncStatus diary={diary} />
             </>

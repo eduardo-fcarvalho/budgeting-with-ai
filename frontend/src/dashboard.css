@@ -5,7 +5,7 @@
   align-items: start;
 }
 
-:where(.summary, .breakdown, .history) {
+:where(.summary, .breakdown, .history, .evolution-card) {
   min-inline-size: 0;
   padding: clamp(1rem, 3vw, 1.5rem);
   border-radius: var(--radius-card, 1.5rem);
@@ -215,9 +215,14 @@
 }
 
 .breakdown,
-.history {
+.history,
+.evolution-card {
   background: var(--surface);
   border: 1px solid var(--line);
+}
+
+.evolution-card {
+  margin-bottom: var(--space-4, 1rem);
 }
 
 .dashboard-card-heading {
@@ -280,8 +285,23 @@
   gap: 0.25rem;
 }
 
+.chart-mode-toggle {
+  inline-size: 44px;
+  block-size: 44px;
+  min-inline-size: 44px;
+  min-block-size: 44px;
+  flex: none;
+  padding: 0;
+  border-radius: 9999px;
+}
+
 .with-donut {
   grid-template-columns: minmax(5.9rem, 0.68fr) minmax(0, 1.32fr);
+  gap: 0.75rem;
+}
+
+.with-bars {
+  grid-template-columns: minmax(0, 1fr);
   gap: 0.75rem;
 }
 
@@ -298,29 +318,105 @@
   justify-self: center;
   inline-size: min(100%, 10.5rem);
   aspect-ratio: 1;
-  border-radius: 50%;
   animation: dashboard-arrive var(--enter, 220ms) var(--ease, ease-out);
 }
 
-.category-donut > span {
+.category-donut > * {
+  grid-area: 1 / 1;
+}
+
+.category-donut-svg {
+  inline-size: 100%;
+  block-size: 100%;
+  display: block;
+}
+
+.donut-track {
+  fill: none;
+  stroke: var(--soft);
+  stroke-width: 14;
+}
+
+.donut-segment {
+  fill: none;
+  stroke: var(--tone-color, var(--tone-1));
+  stroke-width: 14;
+  transition: stroke-dasharray var(--enter, 220ms) var(--ease, ease-out);
+}
+
+.category-donut-center {
   display: grid;
   align-content: center;
   gap: 0.12rem;
-  inline-size: 76%;
-  aspect-ratio: 1;
-  border-radius: 50%;
-  background: var(--surface);
   color: var(--muted);
   text-align: center;
   font-size: 0.75rem;
+  pointer-events: none;
 }
 
-.category-donut b {
+.category-donut-center b {
   display: block;
   color: var(--ink);
-  font-size: clamp(1.4rem, 3vw, 2rem);
+  font-size: clamp(1.35rem, 3vw, 1.85rem);
   line-height: 1;
   font-variant-numeric: tabular-nums;
+}
+
+.category-bars {
+  inline-size: 100%;
+  max-inline-size: 32rem;
+  justify-self: center;
+  animation: dashboard-arrive var(--enter, 220ms) var(--ease, ease-out);
+}
+
+.category-bars-svg {
+  inline-size: 100%;
+  block-size: auto;
+  display: block;
+}
+
+.chart-axis {
+  stroke: var(--line);
+  stroke-width: 1;
+}
+
+.bar-column {
+  cursor: pointer;
+  outline: none;
+}
+
+.bar-hit {
+  fill: transparent;
+}
+
+.bar-rect {
+  fill: var(--tone-color, var(--tone-1));
+  transition: opacity var(--fast, 140ms) var(--ease, ease-out);
+}
+
+.bar-column:hover .bar-rect {
+  opacity: 0.85;
+}
+
+.bar-column[data-active="true"] .bar-rect {
+  stroke: var(--ink);
+  stroke-width: 2;
+}
+
+.bar-column:focus-visible .bar-rect {
+  stroke: var(--focus);
+  stroke-width: 2.5;
+}
+
+.bar-amount-label {
+  fill: var(--ink);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.bar-category-label {
+  fill: var(--muted);
+  font-weight: 500;
 }
 
 .legend-item {
@@ -370,6 +466,7 @@
   block-size: 0.55rem;
   border-radius: 50%;
   vertical-align: middle;
+  background-color: var(--tone-color, var(--tone-1));
 }
 
 .legend-amount {
@@ -386,21 +483,132 @@
 }
 
 .legend-amount b { color: var(--ink); font-size: 0.8125rem; }
-.legend-next { flex: none; color: var(--muted); }
-
-.bar-track,
-.bar-value {
-  display: block;
-  block-size: 0.42rem;
-  border-radius: 2rem;
+.legend-next {
+  flex: none;
+  color: var(--muted);
+  transition: transform var(--fast, 140ms) var(--ease, ease-out);
+}
+.legend-chevron-open { transform: rotate(90deg); }
+.legend-other-list {
+  margin-top: 0.2rem;
+  padding-inline-start: 0.75rem;
+  border-inline-start: 2px solid var(--line);
 }
 
-.bar-track { margin-top: 0.35rem; background: var(--soft); }
-.bar-value {
-  background: var(--category-color);
-  transform: scaleX(var(--share));
-  transform-origin: left;
-  transition: transform var(--enter, 220ms) var(--ease, ease-out);
+.evolution-heading {
+  align-items: baseline;
+}
+
+.evolution-readout {
+  margin: 0;
+  color: var(--ink);
+  font-size: 0.875rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+.evolution-empty {
+  margin: 0.25rem 0 0;
+  color: var(--muted);
+  font-size: 0.9375rem;
+}
+
+.evolution-chart {
+  inline-size: 100%;
+  max-inline-size: 40rem;
+  margin-inline: auto;
+}
+
+.evolution-svg {
+  inline-size: 100%;
+  block-size: auto;
+  display: block;
+}
+
+.evolution-grid {
+  stroke: var(--line);
+  stroke-width: 1;
+  stroke-dasharray: 3 3;
+}
+
+.evolution-grid-base {
+  stroke-dasharray: none;
+}
+
+.evolution-axis-label {
+  fill: var(--muted);
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+
+.evolution-line {
+  fill: none;
+  stroke: var(--tone-color, var(--tone-1));
+  stroke-width: 2.25;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.evolution-point {
+  cursor: pointer;
+  outline: none;
+}
+
+.evolution-point-hit {
+  fill: transparent;
+}
+
+.evolution-point-dot {
+  fill: var(--tone-color, var(--tone-1));
+  stroke: var(--surface);
+  stroke-width: 2;
+}
+
+.evolution-point[data-active="true"] .evolution-point-dot {
+  stroke: var(--ink);
+  stroke-width: 2.25;
+}
+
+.evolution-point:focus-visible .evolution-point-dot {
+  stroke: var(--focus);
+  stroke-width: 3;
+}
+
+.evolution-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  list-style: none;
+  margin: 0.5rem 0 0;
+  padding: 0;
+}
+
+.evolution-legend-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  min-block-size: 44px;
+  padding: 0.35rem 0.75rem;
+  border-radius: 9999px;
+  background: var(--soft);
+  color: var(--ink);
+  font-size: 0.8125rem;
+  font-weight: 600;
+}
+
+button.evolution-legend-chip:hover {
+  background: var(--soft-hover);
+}
+
+.evolution-legend-swatch {
+  flex: none;
+}
+
+.evolution-legend-swatch line {
+  stroke: var(--tone-color, var(--tone-1));
+  stroke-width: 2.25;
+  stroke-linecap: round;
 }
 
 .history-link { display: inline-flex; align-items: center; gap: 0.35rem; font-size: 0.875rem; }
@@ -583,6 +791,9 @@
   .summary > strong,
   .summary > .amount-skeleton,
   .category-donut,
+  .category-bars,
   .dashboard-empty { animation: none; }
-  .bar-value { transition: none; }
+  .donut-segment,
+  .bar-rect,
+  .legend-next { transition: none; }
 }

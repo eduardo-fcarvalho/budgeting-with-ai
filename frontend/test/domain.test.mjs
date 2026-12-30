@@ -1,13 +1,17 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
+  categoryTone,
   cents,
   detectPaymentMethod,
+  evolutionSeries,
   localDate,
   movePeriod,
   paymentMethodLabel,
   periodRows,
+  sampleTickIndices,
   splitInstallments,
+  topCategoryGroups,
   totals,
 } from "../src/domain.ts";
 import { encodeWav } from "../src/wav.ts";
@@ -160,4 +164,153 @@ test("paymentMethodLabel e detectPaymentMethod reconhecem formas de pagamento se
   assert.equal(detectPaymentMethod("Pixelado"), null);
   assert.equal(detectPaymentMethod("Pix ou crédito"), null);
   assert.equal(detectPaymentMethod("Almoço executivo"), null);
+});
+
+test("categoryTone retorna inteiro determinístico entre 0 e 7", () => {
+  const samples = ["Alimentação", "Transporte", "Casa", "Saúde", "Lazer", "Educação", "Café", ""];
+  for (const name of samples) {
+    const tone = categoryTone(name);
+    assert.equal(Number.isInteger(tone), true);
+    assert.ok(tone >= 0 && tone <= 7);
+    assert.equal(categoryTone(name), tone);
+  }
+});
+
+test("topCategoryGroups preserva até 5 categorias e agrupa excedentes em Outras sem perder valor", () => {
+  const small = [
+    ["Alimentação", 5000],
+    ["Transporte", 2000],
+    ["Casa", 1000],
+  ];
+  assert.deepEqual(topCategoryGroups(small, 5), [
+    { key: "Alimentação", label: "Alimentação", amount: 5000, isOther: false, members: ["Alimentação"] },
+    { key: "Transporte", label: "Transporte", amount: 2000, isOther: false, members: ["Transporte"] },
+    { key: "Casa", label: "Casa", amount: 1000, isOther: false, members: ["Casa"] },
+  ]);
+
+  const seven = [
+    ["Alimentação", 7000],
+    ["Casa", 6000],
+    ["Transporte", 5000],
+    ["Lazer", 4000],
+    ["Saúde", 3000],
+    ["Café", 2000],
+    ["Oficina", 1000],
+  ];
+  const grouped = topCategoryGroups(seven, 5);
+  assert.equal(grouped.length, 6);
+  assert.deepEqual(
+    grouped.map((item) => item.label),
+    ["Alimentação", "Casa", "Transporte", "Lazer", "Saúde", "Outras"],
+  );
+  assert.deepEqual(grouped[5], {
+    key: "__other__",
+    label: "Outras",
+    amount: 3000,
+    isOther: true,
+    members: ["Café", "Oficina"],
+  });
+  const totalBefore = seven.reduce((sum, [, amount]) => sum + amount, 0);
+  const totalAfter = grouped.reduce((sum, item) => sum + item.amount, 0);
+  assert.equal(totalAfter, totalBefore);
+});
+
+test("sampleTickIndices evita colisão de rótulos e inclui sempre início e fim", () => {
+  assert.deepEqual(sampleTickIndices(0), []);
+  assert.deepEqual(sampleTickIndices(1), [0]);
+  assert.deepEqual(sampleTickIndices(5), [0, 1, 2, 3, 4]);
+
+  for (const count of [15, 30]) {
+    const ticks = sampleTickIndices(count, 5);
+    assert.ok(ticks.length >= 4 && ticks.length <= 5);
+    assert.equal(ticks[0], 0);
+    assert.equal(ticks[ticks.length - 1], count - 1);
+    for (let i = 1; i < ticks.length; i++) {
+      assert.ok(ticks[i] > ticks[i - 1]);
+    }
+  }
+});
+
+test("evolutionSeries gera linha única do total sem zeros artificiais e suporta séries por categoria e período anual", () => {
+  const rows = [
+    { id: "1", description: "Almoço", amount: 5000, date: "2026-03-01", category: "Alimentação" },
+    { id: "2", description: "Jantar", amount: 3000, date: "2026-03-01", category: "Alimentação" },
+    { id: "3", description: "Ônibus", amount: 1500, date: "2026-03-05", category: "Transporte" },
+    { id: "4", description: "Mercado", amount: 9000, date: "2026-03-18", category: "Alimentação" },
+  ];
+
+  const monthlyTotal = evolutionSeries(rows, "month");
+  assert.deepEqual(
+    monthlyTotal.buckets.map((bucket) => bucket.label),
+    ["01/03", "05/03", "18/03"],
+  );
+  assert.equal(monthlyTotal.series.length, 1);
+  assert.equal(monthlyTotal.series[0].id, "total");
+  assert.equal(monthlyTotal.series[0].label, "Total");
+  assert.deepEqual(
+    monthlyTotal.series[0].points.map((pt) => [pt.bucketIndex, pt.amount]),
+    [
+      [0, 8000],
+      [1, 1500],
+      [2, 9000],
+    ],
+  );
+
+  const byCategory = evolutionSeries(rows, "month", ["Alimentação", "Transporte"]);
+  assert.equal(byCategory.series.length, 2);
+  const food = byCategory.series.find((item) => item.id === "Alimentação");
+  const transport = byCategory.series.find((item) => item.id === "Transporte");
+  assert.deepEqual(
+    food.points.map((pt) => [pt.bucketIndex, pt.amount]),
+    [
+      [0, 8000],
+      [2, 9000],
+    ],
+  );
+  assert.deepEqual(
+    transport.points.map((pt) => [pt.bucketIndex, pt.amount]),
+    [[1, 1500]],
+  );
+
+  const manyCategories = ["A", "B", "C", "D", "E"].map((category, index) => ({
+    id: `m-${index}`,
+    description: `Gasto ${category}`,
+    amount: (5 - index) * 1000,
+    date: `2026-03-0${index + 1}`,
+    category,
+  }));
+  const capped = evolutionSeries(manyCategories, "month", ["A", "B", "C", "D", "E"]);
+  assert.equal(capped.series.length, 4);
+  assert.deepEqual(
+    capped.series.map((item) => [item.label, item.tone]),
+    [
+      ["A", String(categoryTone("A"))],
+      ["B", String(categoryTone("B"))],
+      ["C", String(categoryTone("C"))],
+      ["Outras", "other"],
+    ],
+  );
+
+  const yearly = evolutionSeries(
+    [
+      { id: "y1", description: "Jan 1", amount: 1000, date: "2026-01-05", category: "Casa" },
+      { id: "y2", description: "Jan 2", amount: 2500, date: "2026-01-20", category: "Casa" },
+      { id: "y3", description: "Dez 1", amount: 4000, date: "2026-12-10", category: "Casa" },
+    ],
+    "year",
+  );
+  assert.deepEqual(
+    yearly.buckets.map((bucket) => [bucket.key, bucket.label, bucket.fullLabel]),
+    [
+      ["2026-01", "jan", "jan/2026"],
+      ["2026-12", "dez", "dez/2026"],
+    ],
+  );
+  assert.deepEqual(
+    yearly.series[0].points.map((pt) => [pt.bucketIndex, pt.amount]),
+    [
+      [0, 3500],
+      [1, 4000],
+    ],
+  );
 });
