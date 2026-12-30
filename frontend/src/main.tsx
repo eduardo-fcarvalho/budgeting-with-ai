@@ -5,7 +5,7 @@ import { AppShell, Brand, type Screen } from "./AppShell";
 import { Breakdown } from "./Breakdown";
 import { CategorySettings } from "./CategorySettings";
 import { localDate, periodBounds, periodRows, totals, type Expense, type Period } from "./domain";
-import { ExpenseEditor, voiceDisabledNotice } from "./ExpenseEditor";
+import { ExpenseEditor } from "./ExpenseEditor";
 import { ExpenseHistory } from "./ExpenseHistory";
 import { Icon } from "./Icon";
 import { Overview, PeriodControls, periodName } from "./Overview";
@@ -89,7 +89,7 @@ const screenHash = {
 } as const;
 
 const screenTitle = {
-  home: "Início",
+  home: "Meus gastos",
   history: "Histórico",
   analytics: "Análises",
   settings: "Ajustes",
@@ -98,52 +98,6 @@ const screenTitle = {
 function currentScreen(): Screen {
   const screens = Object.keys(screenHash) as Screen[];
   return screens.find((screen) => screenHash[screen] === location.hash) ?? "home";
-}
-
-function ExpenseChoices({
-  choose,
-  close,
-  available,
-}: {
-  choose: (mode: OpenEditor["mode"]) => void;
-  close: () => void;
-  available: boolean;
-}) {
-  const modal = useRef<HTMLDialogElement>(null);
-  useLayoutEffect(() => {
-    const dialog = modal.current!;
-    dialog.showModal();
-    return () => dialog.close();
-  }, []);
-
-  return (
-    <dialog
-      ref={modal}
-      className="choice-sheet"
-      aria-labelledby="choice-title"
-      onCancel={(event) => {
-        event.preventDefault();
-        close();
-      }}
-    >
-      <div className="heading">
-        <h2 id="choice-title">Novo gasto</h2>
-        <button type="button" className="text icon-control" aria-label="Fechar" onClick={close}>
-          <Icon name="close" />
-        </button>
-      </div>
-      <button type="button" className="choice-option" onClick={() => choose("manual")} disabled={!available} autoFocus>
-        <span className="choice-icon"><Icon name="keyboard" /></span>
-        <span>Preencher manualmente</span>
-        <Icon name="chevronRight" />
-      </button>
-      <button type="button" className="choice-option" onClick={() => choose("voice")} disabled={!available}>
-        <span className="choice-icon voice-choice"><Icon name="mic" /></span>
-        <span>Registrar por voz</span>
-        <Icon name="chevronRight" />
-      </button>
-    </dialog>
-  );
 }
 
 function InstallInstructions({ close }: { close: () => void }) {
@@ -186,7 +140,6 @@ function Book({ diary }: { diary: Diary }) {
   const [date, setDate] = useState(localDate);
   const [homeCategory, setHomeCategory] = useState<string | null>(null);
   const [historyCategory, setHistoryCategory] = useState<string | null>(null);
-  const [choosing, setChoosing] = useState(false);
   const [installHelp, setInstallHelp] = useState(false);
   const [editor, setEditor] = useState<OpenEditor | null>(null);
   const [notice, setNotice] = useState<{ text: string; date?: string } | null>(null);
@@ -202,10 +155,6 @@ function Book({ diary }: { diary: Diary }) {
     if (!busy && consumeVoiceShortcut())
       setEditor({ expense: null, mode: "voice" });
   }, [busy]);
-
-  useEffect(() => {
-    if (voiceDisabled && choosing) setChoosing(false);
-  }, [voiceDisabled, choosing]);
 
   useEffect(() => {
     if (!installPrompt.canInstall && installHelp) setInstallHelp(false);
@@ -231,12 +180,12 @@ function Book({ diary }: { diary: Diary }) {
   }, [screen]);
 
   useLayoutEffect(() => {
-    if (choosing || editor || installHelp || !restoreTo.current) return;
+    if (editor || installHelp || !restoreTo.current) return;
     if (restoreTo.current.isConnected && !restoreTo.current.matches(":disabled"))
       restoreTo.current.focus({ preventScroll: true });
     else document.getElementById("diario")?.focus({ preventScroll: true });
     restoreTo.current = null;
-  }, [choosing, editor, installHelp]);
+  }, [editor, installHelp]);
 
   async function handleInstall() {
     const trigger = document.activeElement as HTMLElement | null;
@@ -255,8 +204,7 @@ function Book({ diary }: { diary: Diary }) {
   }
 
   function openEditor(mode: OpenEditor["mode"], expense: Expense | null = null) {
-    if (!choosing) restoreTo.current = document.activeElement as HTMLElement | null;
-    setChoosing(false);
+    restoreTo.current = document.activeElement as HTMLElement | null;
     setNotice(null);
     setEditor({ expense, mode });
   }
@@ -317,7 +265,6 @@ function Book({ diary }: { diary: Diary }) {
   const groups = totals(rows);
   const total = groups.reduce((sum, [, value]) => sum + value, 0);
   const ready = Boolean(data);
-  const firstExpense = ready && expenses.length === 0;
   const controls = {
     period,
     date,
@@ -355,20 +302,18 @@ function Book({ diary }: { diary: Diary }) {
       <AppShell
         screen={screen}
         onNavigate={navigate}
-        onNew={() => {
-          if (voiceDisabled) {
-            openEditor("manual");
-          } else {
-            restoreTo.current = document.activeElement as HTMLElement | null;
-            setChoosing(true);
-          }
-        }}
+        onNew={() => openEditor(voiceDisabled || !online ? "manual" : "voice")}
         onInstall={installPrompt.canInstall ? () => void handleInstall() : undefined}
         online={online}
         busy={busy}
+        voiceDisabled={voiceDisabled}
       >
         <div className="screen-content" key={screen}>
-          <div className="page-heading"><h1>{screenTitle[screen]}</h1></div>
+          {screen === "home" ? (
+            <h1 className="sr-only">{screenTitle.home}</h1>
+          ) : (
+            <div className="page-heading"><h1>{screenTitle[screen]}</h1></div>
+          )}
           {diary.notice && (
             <div className="notice">
               <div role="status">{diary.notice}</div>
@@ -393,39 +338,6 @@ function Book({ diary }: { diary: Diary }) {
             <>
               <div className="dashboard-grid home-dashboard">
                 {overview}
-                <section className="voice-card" aria-labelledby="voice-card-title">
-                  <div className="voice-card-copy">
-                    <h2 id="voice-card-title">
-                      {firstExpense
-                        ? "Registre seu primeiro gasto"
-                        : voiceDisabled
-                          ? "Registre um gasto"
-                          : "Registre por voz"}
-                    </h2>
-                    <p>
-                      {voiceDisabled
-                        ? voiceDisabledNotice
-                        : "Dite o gasto e revise o rascunho preparado pela IA."}
-                    </p>
-                    <div className="voice-card-actions">
-                      {(firstExpense || voiceDisabled) && (
-                        <button className="primary" type="button" disabled={!online || busy} onClick={() => openEditor("manual")}>
-                          <Icon name="keyboard" /> Preencher manualmente
-                        </button>
-                      )}
-                      {!voiceDisabled && (
-                        <button className={firstExpense ? "secondary" : "primary"} type="button" disabled={!online || busy} onClick={() => openEditor("voice")}>
-                          <Icon name="mic" /> Registrar por voz
-                        </button>
-                      )}
-                    </div>
-                  </div>
-                  {!firstExpense && !voiceDisabled && (
-                    <div className="voice-card-orb" aria-hidden="true">
-                      <Icon name="mic" size={37} />
-                    </div>
-                  )}
-                </section>
                 <Breakdown
                   groups={groups}
                   total={total}
@@ -492,7 +404,6 @@ function Book({ diary }: { diary: Diary }) {
           )}
         </div>
       </AppShell>
-      {choosing && !voiceDisabled && <ExpenseChoices choose={openEditor} close={() => setChoosing(false)} available={online && !busy} />}
       {installHelp && <InstallInstructions close={() => setInstallHelp(false)} />}
       {editor && (
         <ExpenseEditor

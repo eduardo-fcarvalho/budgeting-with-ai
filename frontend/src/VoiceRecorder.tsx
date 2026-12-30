@@ -127,6 +127,9 @@ export function VoiceRecorder({
       <p className="voice-status" role="status">
         {diary.online ? statusText[state] : "A gravação precisa de conexão."}
       </p>
+      <p className="voice-example">
+        Ex.: “Almoço 35 reais no Pix” ou “Tênis 300 em 3x no crédito”
+      </p>
       {error && <p className="editor-alert" role="alert">{error}</p>}
       <button
         type="button"

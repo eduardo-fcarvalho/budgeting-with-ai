@@ -135,15 +135,18 @@
 .shell-new:active:not(:disabled) { transform: scale(0.96); }
 
 .shell-new { color: var(--ink); }
-.shell-new-icon {
+.shell-new-mobile .shell-new-icon {
   width: 2.75rem;
   height: 2.75rem;
-  border-radius: 1rem;
-  background: var(--lime);
-  color: var(--forest, #173e36);
+  border-radius: 9999px;
+  background: var(--cobalt, #494fdf);
+  color: var(--cobalt-ink, #ffffff);
+  box-shadow: 0 6px 16px rgba(73, 79, 223, 0.28);
 }
 
-.shell-new:hover:not(:disabled) .shell-new-icon { filter: brightness(0.95); }
+.shell-new-mobile:hover:not(:disabled) .shell-new-icon {
+  background: var(--cobalt-hover, #3a40c4);
+}
 
 @media (min-width: 64rem) {
   .app-shell {
@@ -211,6 +214,8 @@
     height: 1.5rem;
     border-radius: 0;
     background: transparent;
+    color: inherit;
+    box-shadow: none;
   }
 
   .shell-link[aria-current="page"],
@@ -218,11 +223,16 @@
 
   .shell-new.shell-new-desktop {
     margin-top: 1rem;
-    background: var(--lime);
-    color: var(--forest, #173e36);
+    padding-inline: 1rem;
+    justify-content: center;
+    border-radius: 9999px;
+    background: var(--cobalt, #494fdf);
+    color: var(--cobalt-ink, #ffffff);
   }
 
-  .shell-new.shell-new-desktop:hover:not(:disabled) { filter: brightness(0.95); }
+  .shell-new.shell-new-desktop:hover:not(:disabled) {
+    background: var(--cobalt-hover, #3a40c4);
+  }
 
   .shell-install-desktop {
     display: flex;

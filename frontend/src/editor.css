@@ -226,7 +226,16 @@
   min-height: 44px;
 }
 
-.editor-actions .primary, .voice-record { min-height: 52px; border-radius: 1rem; }
+.editor-actions .primary { min-height: 52px; border-radius: 9999px; }
+.voice-record {
+  min-height: 52px;
+  border-radius: 9999px;
+  background: var(--cobalt, #494fdf);
+  color: var(--cobalt-ink, #ffffff);
+}
+.voice-record:hover:not(:disabled, [aria-disabled="true"]) {
+  background: var(--cobalt-hover, #3a40c4);
+}
 .editor-actions svg, .editor-mode svg { width: 1.15rem; height: 1.15rem; }
 
 .editor-confirmation {
@@ -283,8 +292,8 @@
   gap: 0.875rem;
   padding: clamp(1rem, 4vh, 2rem) 1rem 1rem;
   border-radius: 1.375rem;
-  background: radial-gradient(ellipse at 50% 20%, #255647, #142e28 76%);
-  color: #f2f8ed;
+  background: linear-gradient(160deg, #171a26, #101218 78%);
+  color: #ffffff;
   overflow: hidden;
 }
 
@@ -295,10 +304,10 @@
   place-items: center;
   width: clamp(4.25rem, 28vw, 6rem);
   aspect-ratio: 1;
-  color: #173e36;
-  background: radial-gradient(circle at 35% 20%, #f1fac9, var(--lime, #dcf39b) 45%, #a5d25d);
+  color: var(--cobalt-ink, #ffffff);
+  background: var(--cobalt, #494fdf);
   border-radius: 50%;
-  box-shadow: 0 0 0 0.375rem #dcf39b24, 0 0 0 0.75rem #dcf39b12;
+  box-shadow: 0 8px 22px rgba(73, 79, 223, 0.38);
   margin-block: 0.625rem;
 }
 
@@ -308,7 +317,7 @@
   content: "";
   position: absolute;
   inset: -0.5rem;
-  border: 1px solid var(--lime, #dcf39b);
+  border: 1.5px solid #8f95ff;
   border-radius: 50%;
   opacity: 0;
 }
@@ -320,8 +329,8 @@
   width: 0.35rem;
   height: 0.35rem;
   border-radius: 50%;
-  background: var(--lime, #dcf39b);
-  opacity: 0.45;
+  background: #8f95ff;
+  opacity: 0.5;
 }
 
 .voice-pulse span:nth-child(2n) { animation-delay: -0.16s; }
@@ -340,14 +349,15 @@
 }
 
 .voice-timer {
-  color: #f2f8ed;
+  color: #ffffff;
   font-size: 1.5rem;
   font-weight: 700;
   font-variant-numeric: tabular-nums;
 }
 
-.voice-timer span { color: #c9d8cc; font-size: 0.875rem; }
+.voice-timer span { color: #c6cad6; font-size: 0.875rem; }
 .voice-status { margin: 0; min-height: 1.5rem; color: var(--muted); font-size: 0.9375rem; }
+.voice-example { margin: 0; color: var(--muted); font-size: 0.8125rem; line-height: 1.4; }
 .voice-record[aria-disabled="true"] { opacity: 0.65; cursor: default; }
 
 @keyframes editor-enter {

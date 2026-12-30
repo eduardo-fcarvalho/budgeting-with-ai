@@ -395,7 +395,7 @@ test("limite de login informa o excesso e permite tentar entrar novamente", asyn
   await expect(notice).toBeVisible();
   await page.unroute(endpoint);
   await page.getByRole("button", { name: "Entrar no Ecoa" }).click();
-  await expect(page.getByRole("heading", { name: "Início" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Meus gastos" })).toHaveClass("sr-only");
   await expect(page.locator(".brand:visible")).toHaveText("Ecoa");
   await expect(notice).toHaveCount(0);
 });
@@ -421,7 +421,6 @@ for (const [endpoint, status] of [["session", 503], ["expenses", 503], ["categor
     await expect(notice).toBeVisible();
     await expect(lastSync).toHaveText(previouslySyncedAt);
     await expect(add).toBeDisabled();
-    await expect(page.getByRole("button", { name: "Registrar por voz" })).toBeDisabled();
     await expect(page.getByRole("button", { name: "Editar" })).toHaveCount(0);
     await expect(page.getByRole("button", { name: "Excluir" })).toHaveCount(0);
 
@@ -761,7 +760,7 @@ test("consulta offline e logout eliminam o histórico em todas as abas", async (
   const bounds = await add.boundingBox();
   expect(bounds.x + bounds.width / 2).toBeCloseTo(page.viewportSize().width / 2, 0);
   await add.click();
-  await page.getByRole("dialog", { name: "Novo gasto" })
+  await page.getByRole("dialog", { name: "Registro por voz" })
     .getByRole("button", { name: "Preencher manualmente" }).click();
   await expect(page.getByLabel("Valor (R$)", { exact: true })).toBeFocused();
   await page.getByLabel("Descrição").fill("Almoço de teste");
@@ -793,7 +792,6 @@ test("consulta offline e logout eliminam o histórico em todas as abas", async (
     page.getByRole("heading", { name: "Almoço de teste" }),
   ).toBeVisible();
   await expect(page.getByRole("button", { name: "Novo gasto" })).toBeDisabled();
-  await expect(page.getByRole("button", { name: "Registrar por voz" })).toBeDisabled();
   await expect(page.getByRole("button", { name: "Editar" })).toHaveCount(0);
   const cachedPaths = await page.evaluate(async () => {
     const entries = await Promise.all((await caches.keys()).map(async (key) =>
@@ -908,7 +906,8 @@ test("voz abre rascunho editável e descartar mantém o histórico intacto", asy
   let requests = 0;
   page.on("request", (request) => { if (request.url() === url + "/api/drafts") requests++; });
   await page.getByRole("button", { name: "Novo gasto" }).click();
-  await page.getByRole("dialog").getByRole("button", { name: "Registrar por voz" }).click();
+  await expect(page.getByRole("dialog", { name: "Registro por voz" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Gravar gasto" })).toBeFocused();
   await page.getByRole("button", { name: "Gravar gasto" }).click();
   const stop = page.getByRole("button", { name: "Parar e interpretar" });
   await expect(stop).toBeEnabled();
@@ -1097,7 +1096,7 @@ test("tema segue o sistema e lembra a escolha no diário e no login", async ({
   await expect(toggle).toHaveAttribute("aria-pressed", "false");
   await toggle.click();
   await login(page, "tema@example.test");
-  await expect(page.getByRole("heading", { name: "Início" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Meus gastos" })).toHaveClass("sr-only");
   await page.getByRole("button", { name: "Ajustes" }).click();
   await expect(toggle).toHaveAttribute("aria-pressed", "true");
   await expect(root).toHaveCSS("color-scheme", "dark");
@@ -1202,7 +1201,7 @@ test("navegação responsiva, foco do editor e movimento reduzido", async ({ pag
   await expect(page.getByRole("heading", { name: "Análises" })).toBeVisible();
 
   await add.click();
-  await page.getByRole("dialog", { name: "Novo gasto" })
+  await page.getByRole("dialog", { name: "Registro por voz" })
     .getByRole("button", { name: "Preencher manualmente" }).click();
   const dialog = page.getByRole("dialog", { name: "Novo gasto" });
   const price = dialog.getByLabel("Valor (R$)", { exact: true });
@@ -1250,7 +1249,7 @@ test("limite de voz gera um rascunho que só é salvo ao confirmar", async ({ pa
   page.on("request", (request) => {
     if (request.url() === url + "/api/drafts") requests++;
   });
-  await page.getByRole("button", { name: "Registrar por voz" }).click();
+  await page.getByRole("button", { name: "Novo gasto" }).click();
   await page.getByRole("button", { name: "Gravar gasto" }).click();
   const stop = page.getByRole("button", { name: "Parar e interpretar" });
   await expect(stop).toBeEnabled();
@@ -1277,7 +1276,7 @@ test("protege o preenchimento ao fechar e aceita moeda copiada", async ({ page }
   await login(page, email);
   const add = page.getByRole("button", { name: "Novo gasto" });
   await add.click();
-  await page.getByRole("dialog", { name: "Novo gasto" })
+  await page.getByRole("dialog", { name: "Registro por voz" })
     .getByRole("button", { name: "Preencher manualmente" }).click();
   const editor = page.getByRole("dialog", { name: "Novo gasto" });
   const description = editor.getByLabel("Descrição");
@@ -1303,7 +1302,7 @@ test("protege o preenchimento ao fechar e aceita moeda copiada", async ({ page }
   expect(profiles.get(email).size).toBe(0);
 
   await add.click();
-  await page.getByRole("dialog", { name: "Novo gasto" })
+  await page.getByRole("dialog", { name: "Registro por voz" })
     .getByRole("button", { name: "Preencher manualmente" }).click();
   await expect(price).toHaveValue("");
   await price.fill("R$\u00a01.234,56");
@@ -1328,7 +1327,7 @@ test("o rascunho de voz só substitui o preenchimento se escolhido", async ({ pa
     if (request.url() === url + "/api/drafts") drafts++;
   });
   await page.getByRole("button", { name: "Novo gasto" }).click();
-  await page.getByRole("dialog", { name: "Novo gasto" })
+  await page.getByRole("dialog", { name: "Registro por voz" })
     .getByRole("button", { name: "Preencher manualmente" }).click();
   const price = page.getByLabel("Valor (R$)", { exact: true });
   await price.fill("21,90");
@@ -1422,16 +1421,30 @@ test("busca no histórico ignora acentos e mantém o texto original", async ({ p
   await expect(page.getByText("Decoração", { exact: true })).toBeVisible();
 });
 
-test("o primeiro gasto pode ser preenchido direto no Início", async ({ page }) => {
+test("o Início oculta o título visualmente, remove o card de voz e abre o gravador em um toque", async ({ page }) => {
   account = null;
   const email = "primeiro-gasto@example.test";
   accountCategories.set(email, new Set(["Casa"]));
   await page.clock.setFixedTime(new Date(2026, 2, 15, 12));
   await page.goto(url);
   await login(page, email);
-  const manual = page.getByRole("main").getByRole("button", { name: "Preencher manualmente" });
-  await expect(manual).toBeEnabled();
+  await expect(page.locator(".voice-card")).toHaveCount(0);
+  const homeHeading = page.getByRole("heading", { level: 1, name: "Meus gastos" });
+  await expect(homeHeading).toHaveClass("sr-only");
+
+  const add = page.getByRole("button", { name: "Novo gasto" });
+  await expect(add).toBeEnabled();
+  await expect(add).toHaveAttribute("data-capture-mode", "voice");
+  await add.click();
+
+  const voiceDialog = page.getByRole("dialog", { name: "Registro por voz" });
+  await expect(voiceDialog).toBeVisible();
+  await expect(voiceDialog.getByRole("button", { name: "Gravar gasto" })).toBeFocused();
+  await expect(voiceDialog.locator(".voice-example")).toBeVisible();
+  const manual = voiceDialog.getByRole("button", { name: "Preencher manualmente" });
+  await expect(manual).toBeVisible();
   await manual.click();
+
   const editor = page.getByRole("dialog", { name: "Novo gasto" });
   const price = editor.getByLabel("Valor (R$)", { exact: true });
   await expect(price).toBeFocused();
@@ -1442,16 +1455,17 @@ test("o primeiro gasto pode ser preenchido direto no Início", async ({ page }) 
   await editor.getByLabel("Categoria", { exact: true }).selectOption("Casa");
   await editor.getByRole("button", { name: "Confirmar gasto" }).click();
   await expect(page.getByText("Gasto confirmado para 28 de fevereiro de 2026.")).toBeVisible();
-  await expect(manual).toHaveCount(0);
+  await expect(page.locator(".voice-card")).toHaveCount(0);
   await expect(page.getByText("Sem gastos neste período.")).toBeVisible();
   await page.getByRole("button", { name: "Ver no Histórico" }).click();
   await expect(page).toHaveURL(/#historico$/);
+  await expect(page.getByRole("heading", { level: 1, name: "Histórico" })).not.toHaveClass("sr-only");
   await expect(page.getByRole("heading", { name: "Gasto fictício do mês passado" })).toBeVisible();
 
   const search = page.getByRole("searchbox", { name: "Buscar no histórico" });
   await search.fill("sem resultado");
   await page.getByRole("button", { name: "Novo gasto" }).click();
-  await page.getByRole("dialog", { name: "Novo gasto" })
+  await page.getByRole("dialog", { name: "Registro por voz" })
     .getByRole("button", { name: "Preencher manualmente" }).click();
   await price.fill("18,00");
   await editor.getByLabel("Descrição").fill("Gasto fictício de outro dia");
@@ -1476,7 +1490,9 @@ test("falha temporária no salvamento mantém campos e devolve o foco à tentati
   });
   await page.goto(url);
   await login(page, email);
-  await page.getByRole("main").getByRole("button", { name: "Preencher manualmente" }).click();
+  await page.getByRole("button", { name: "Novo gasto" }).click();
+  await page.getByRole("dialog", { name: "Registro por voz" })
+    .getByRole("button", { name: "Preencher manualmente" }).click();
   const editor = page.getByRole("dialog", { name: "Novo gasto" });
   const price = editor.getByLabel("Valor (R$)", { exact: true });
   await price.fill("21,90");
@@ -1574,7 +1590,9 @@ test("editor exige categoria cadastrada, orienta quando vazio e trata rascunho d
   await page.goto(url);
   await login(page, email);
 
-  await page.getByRole("main").getByRole("button", { name: "Preencher manualmente" }).click();
+  await page.getByRole("button", { name: "Novo gasto" }).click();
+  await page.getByRole("dialog", { name: "Registro por voz" })
+    .getByRole("button", { name: "Preencher manualmente" }).click();
   const editor = page.getByRole("dialog", { name: "Novo gasto" });
   const select = editor.getByLabel("Categoria", { exact: true });
   await expect(select).toBeDisabled();
@@ -1593,7 +1611,7 @@ test("editor exige categoria cadastrada, orienta quando vazio e trata rascunho d
   await expect(settings.getByText("Lazer", { exact: true })).toBeVisible();
 
   await page.getByRole("button", { name: "Novo gasto" }).click();
-  await page.getByRole("dialog", { name: "Novo gasto" })
+  await page.getByRole("dialog", { name: "Registro por voz" })
     .getByRole("button", { name: "Preencher manualmente" }).click();
   await expect(editor.getByRole("button", { name: "Gerenciar categorias" })).toHaveCount(0);
   await expect(select).toBeEnabled();
@@ -1611,7 +1629,7 @@ test("editor exige categoria cadastrada, orienta quando vazio e trata rascunho d
 
   let draftPayload = { description: "Café coado", amount: 1200, date: "2026-03-15", category: null };
   await page.route(url + "/api/drafts", (route) => route.fulfill({ json: draftPayload }));
-  await page.getByRole("button", { name: "Registrar por voz" }).click();
+  await page.getByRole("button", { name: "Novo gasto" }).click();
   await page.getByRole("button", { name: "Gravar gasto" }).click();
   const stop = page.getByRole("button", { name: "Parar e interpretar" });
   await expect(stop).toBeEnabled();
@@ -1631,7 +1649,7 @@ test("editor exige categoria cadastrada, orienta quando vazio e trata rascunho d
   await expect(page.getByRole("heading", { name: "Café coado" })).toBeVisible();
 
   draftPayload = { description: "Livro técnico", amount: 5500, date: "2026-03-15", category: "Educação" };
-  await page.getByRole("button", { name: "Registrar por voz" }).click();
+  await page.getByRole("button", { name: "Novo gasto" }).click();
   await page.getByRole("button", { name: "Gravar gasto" }).click();
   await expect(stop).toBeEnabled();
   await page.waitForTimeout(450);
@@ -1653,7 +1671,7 @@ test("editor exige categoria cadastrada, orienta quando vazio e trata rascunho d
   await expect(page.getByRole("heading", { name: "Livro técnico" })).toBeVisible();
 });
 
-test("voz desativada orienta ao preenchimento manual nos quatro pontos de entrada sem acionar o microfone", async ({
+test("voz desativada abre direto o editor manual sem microfone nos pontos de entrada", async ({
   page,
   context,
 }) => {
@@ -1668,18 +1686,20 @@ test("voz desativada orienta ao preenchimento manual nos quatro pontos de entrad
   await login(page, email);
 
   const voiceDisabledText = "O registro por voz está desativado neste ambiente. Preencha o gasto manualmente.";
-  const main = page.getByRole("main");
-  await expect(main.getByRole("heading", { name: "Registre seu primeiro gasto" })).toBeVisible();
-  await expect(main.getByText(voiceDisabledText)).toBeVisible();
-  await expect(main.getByRole("button", { name: "Preencher manualmente" })).toBeEnabled();
+  const add = page.getByRole("button", { name: "Novo gasto" });
+  await expect(page.locator(".voice-card")).toHaveCount(0);
+  await expect(add).toBeEnabled();
+  await expect(add).toHaveAttribute("data-capture-mode", "manual");
   await expect(page.getByRole("button", { name: "Registrar por voz" })).toHaveCount(0);
-  await expect(page.locator(".voice-card-orb")).toHaveCount(0);
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
 
-  await main.getByRole("button", { name: "Preencher manualmente" }).click();
+  await add.click();
   const editor = page.getByRole("dialog", { name: "Novo gasto" });
   const price = editor.getByLabel("Valor (R$)", { exact: true });
+  await expect(editor).toBeVisible();
   await expect(price).toBeFocused();
+  await expect(editor.getByRole("button", { name: "Preencher manualmente" })).toHaveCount(0);
+  await expect(editor.getByRole("button", { name: "Gravar gasto" })).toHaveCount(0);
   await expect(editor.getByRole("button", { name: "Registrar por voz" })).toHaveCount(0);
   await expect(editor.getByRole("status")).toHaveCount(0);
   await price.fill("12,50");
@@ -1689,21 +1709,16 @@ test("voz desativada orienta ao preenchimento manual nos quatro pontos de entrad
   await editor.getByRole("button", { name: "Confirmar gasto" }).click();
   await expect(editor).toHaveCount(0);
   await expect(page.getByRole("heading", { name: "Passagem manual" })).toBeVisible();
-
-  await expect(main.getByRole("heading", { name: "Registre um gasto" })).toBeVisible();
-  await expect(main.getByRole("heading", { name: "Registre por voz" })).toHaveCount(0);
-  await expect(main.getByText(voiceDisabledText)).toBeVisible();
-  await expect(main.getByRole("button", { name: "Preencher manualmente" })).toBeEnabled();
+  await expect(page.locator(".voice-card")).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Registrar por voz" })).toHaveCount(0);
-  await expect(page.locator(".voice-card-orb")).toHaveCount(0);
 
   for (const width of [320, 390, 1280]) {
     await page.setViewportSize({ width, height: 844 });
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
+    await expect(page.getByRole("button", { name: "Novo gasto" })).toHaveAttribute("data-capture-mode", "manual");
   }
   await page.setViewportSize({ width: 390, height: 844 });
 
-  const add = page.getByRole("button", { name: "Novo gasto" });
   await add.click();
   await expect(editor).toBeVisible();
   await expect(price).toBeFocused();
@@ -1938,7 +1953,7 @@ test("convite válido envia resgate com CSRF e autentica automaticamente", async
     csrf: "fixture",
     body: { token: "tok123", email, password },
   });
-  await expect(page.getByRole("heading", { name: "Início" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Meus gastos" })).toHaveClass("sr-only");
   expect(account).toBe(email);
 });
 
@@ -1969,7 +1984,7 @@ test("usuário autenticado que abre link de convite permanece no diário sem res
   });
 
   await page.goto(url + "/#convite=tok123");
-  await expect(page.getByRole("heading", { name: "Início" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Meus gastos" })).toHaveClass("sr-only");
   await expect(saved).toBeVisible();
   await expect(page.getByRole("heading", { name: "Criar conta" })).toHaveCount(0);
   expect(await page.evaluate(() => location.hash)).toBe("");
@@ -2049,7 +2064,8 @@ test("rascunho de voz com parcelas preenche o formulário e cria o parcelamento"
   await page.goto(url);
   await login(page, email);
   await page.getByRole("button", { name: "Novo gasto" }).click();
-  await page.getByRole("dialog").getByRole("button", { name: "Registrar por voz" }).click();
+  await expect(page.getByRole("dialog", { name: "Registro por voz" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Gravar gasto" })).toBeFocused();
   await page.getByRole("button", { name: "Gravar gasto" }).click();
   const stop = page.getByRole("button", { name: "Parar e interpretar" });
   await expect(stop).toBeEnabled();
@@ -2268,7 +2284,7 @@ test("rascunhos de voz tratam Pix, Crédito, pagamento ausente e comparação", 
 
   await page.goto(url);
   await login(page, email);
-  await page.getByRole("button", { name: "Registrar por voz" }).click();
+  await page.getByRole("button", { name: "Novo gasto" }).click();
   await page.getByRole("button", { name: "Gravar gasto" }).click();
   const stop = page.getByRole("button", { name: "Parar e interpretar" });
   await expect(stop).toBeEnabled();

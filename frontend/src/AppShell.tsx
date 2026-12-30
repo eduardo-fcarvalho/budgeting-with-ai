@@ -27,6 +27,7 @@ export function AppShell({
   onInstall,
   online,
   busy,
+  voiceDisabled = false,
   children,
 }: {
   screen: Screen;
@@ -35,6 +36,7 @@ export function AppShell({
   onInstall?: () => void;
   online: boolean;
   busy: boolean;
+  voiceDisabled?: boolean;
   children: ReactNode;
 }) {
   const create = (placement: "mobile" | "desktop") => (
@@ -43,10 +45,13 @@ export function AppShell({
       className={`shell-new shell-new-${placement}`}
       aria-label="Novo gasto"
       aria-haspopup="dialog"
+      data-capture-mode={voiceDisabled ? "manual" : "voice"}
       disabled={!online || busy}
       onClick={onNew}
     >
-      <span className="shell-new-icon"><Icon name="plus" /></span>
+      <span className="shell-new-icon">
+        <Icon name={voiceDisabled ? "keyboard" : "mic"} />
+      </span>
       <span>{placement === "mobile" ? "Novo" : "Novo gasto"}</span>
     </button>
   );

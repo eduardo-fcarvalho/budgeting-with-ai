@@ -553,11 +553,15 @@
 
 @media (min-width: 48rem) {
   .dashboard-grid { grid-template-columns: minmax(0, 1.12fr) minmax(0, 1fr); }
+  .home-dashboard > .summary,
+  .home-dashboard > .breakdown {
+    align-self: stretch;
+  }
   .home-dashboard > .breakdown {
     display: flex;
     flex-direction: column;
-    align-self: stretch;
   }
+  .home-dashboard > .history { grid-column: 1 / -1; }
   .home-dashboard .breakdown-content { flex: 1; }
   .home-dashboard .legend { align-content: center; }
 }
