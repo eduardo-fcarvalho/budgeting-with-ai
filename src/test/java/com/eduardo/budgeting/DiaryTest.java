@@ -763,8 +763,9 @@ class DiaryTest {
                 "amount", 1500,
                 "date", "2026-11-20",
                 "category", "Mercado"));
-        assertThat(browser.request("POST", "/api/expenses", "application/json", withoutPaymentMethod, null).statusCode())
-                .isEqualTo(400);
+        var withoutPaymentRes = browser.request("POST", "/api/expenses", "application/json", withoutPaymentMethod, null);
+        assertThat(withoutPaymentRes.statusCode()).isEqualTo(400);
+        assertThat(withoutPaymentRes.headers().firstValue("X-Budgeting-Error")).contains("payment-method-required");
 
         String installmentsWithoutPaymentMethod = json.writeValueAsString(Map.of(
                 "id", UUID.randomUUID().toString(),
@@ -902,6 +903,140 @@ class DiaryTest {
                 null);
         assertThat(childConflictRes.statusCode()).isEqualTo(409);
         assertThat(childConflictRes.headers().firstValue("X-Budgeting-Error")).contains("expense-already-installment");
+    }
+
+    @Test void incomeEntriesSupportOptionalPaymentMethodFilteringBackwardCompatibilityInstallmentGuardsAndIsolation()
+            throws Exception {
+        var a = login(UUID.randomUUID());
+        var b = login(UUID.randomUUID());
+        createCategory(a, "Salário");
+        createCategory(a, "Pagamento");
+        createCategory(a, "Reembolso");
+        createCategory(a, "Mesada");
+        createCategory(a, "Mercado");
+        createCategory(b, "Salário");
+
+        var categories = json.readTree(a.read("/api/categories"));
+        var iconsByName = new HashMap<String, String>();
+        for (var cat : categories) {
+            iconsByName.put(cat.get("name").asString(), cat.get("icon").asString());
+        }
+        assertThat(iconsByName.get("Salário")).isEqualTo("briefcase");
+        assertThat(iconsByName.get("Pagamento")).isEqualTo("briefcase");
+        assertThat(iconsByName.get("Reembolso")).isEqualTo("bank");
+        assertThat(iconsByName.get("Mesada")).isEqualTo("gift");
+
+        LocalDate date = LocalDate.of(2026, 12, 5);
+        UUID incomeNoMethodId = UUID.randomUUID();
+        var incomeNoMethod = new Expenses.Expense(
+                incomeNoMethodId, "Salário mensal fictício", 250000L, date, "Salário", null, EntryKind.income);
+        var createdIncomeNoMethod = a.request("POST", "/api/expenses", "application/json",
+                json.writeValueAsString(incomeNoMethod), null);
+        assertThat(createdIncomeNoMethod.statusCode()).isEqualTo(201);
+        var incomeNode = json.readTree(createdIncomeNoMethod.body());
+        assertThat(incomeNode.get("kind").asString()).isEqualTo("income");
+        assertThat(incomeNode.get("paymentMethod").isNull()).isTrue();
+
+        // Idempotent retry succeeds; changing kind conflicts.
+        assertThat(a.request("POST", "/api/expenses", "application/json",
+                json.writeValueAsString(incomeNoMethod), null).statusCode()).isEqualTo(201);
+        var kindConflict = a.request("POST", "/api/expenses", "application/json",
+                json.writeValueAsString(new Expenses.Expense(
+                        incomeNoMethodId, "Salário mensal fictício", 250000L, date, "Salário", PaymentMethod.pix, EntryKind.expense)),
+                null);
+        assertThat(kindConflict.statusCode()).isEqualTo(409);
+        assertThat(kindConflict.headers().firstValue("X-Budgeting-Error")).contains("expense-retry-conflict");
+
+        UUID incomePixId = UUID.randomUUID();
+        var incomePix = new Expenses.Expense(
+                incomePixId, "Freelance fictício", 45000L, date.plusDays(1), "Pagamento", PaymentMethod.pix, EntryKind.income);
+        var createdIncomePix = a.request("POST", "/api/expenses", "application/json",
+                json.writeValueAsString(incomePix), null);
+        assertThat(createdIncomePix.statusCode()).isEqualTo(201);
+        assertThat(json.readTree(createdIncomePix.body()).get("kind").asString()).isEqualTo("income");
+        assertThat(json.readTree(createdIncomePix.body()).get("paymentMethod").asString()).isEqualTo("pix");
+
+        // Backward compatibility: payload without kind defaults to expense.
+        UUID legacyPayloadId = UUID.randomUUID();
+        String withoutKind = json.writeValueAsString(Map.of(
+                "id", legacyPayloadId.toString(),
+                "description", "Compra sem campo kind",
+                "amount", 3200,
+                "date", date.toString(),
+                "category", "Mercado",
+                "paymentMethod", "debit"));
+        var createdDefaultExpense = a.request("POST", "/api/expenses", "application/json", withoutKind, null);
+        assertThat(createdDefaultExpense.statusCode()).isEqualTo(201);
+        assertThat(json.readTree(createdDefaultExpense.body()).get("kind").asString()).isEqualTo("expense");
+
+        // Expense without paymentMethod is rejected with payment-method-required.
+        var editToExpenseWithoutMethod = a.request("PUT", "/api/expenses/" + incomeNoMethodId, "application/json",
+                json.writeValueAsString(new Expenses.Expense(
+                        incomeNoMethodId, "Virou gasto sem forma", 250000L, date, "Salário", null, EntryKind.expense)),
+                null);
+        assertThat(editToExpenseWithoutMethod.statusCode()).isEqualTo(400);
+        assertThat(editToExpenseWithoutMethod.headers().firstValue("X-Budgeting-Error"))
+                .contains("payment-method-required");
+
+        // Filtering by kind.
+        assertThat(idsFrom(a.read("/api/expenses")))
+                .containsExactlyInAnyOrder(incomeNoMethodId.toString(), incomePixId.toString(), legacyPayloadId.toString());
+        assertThat(idsFrom(a.read("/api/expenses?kind=income")))
+                .containsExactlyInAnyOrder(incomeNoMethodId.toString(), incomePixId.toString());
+        assertThat(idsFrom(a.read("/api/expenses?kind=expense")))
+                .containsExactly(legacyPayloadId.toString());
+        assertThat(a.request("GET", "/api/expenses?kind=invalido", "application/json", "", null).statusCode())
+                .isEqualTo(400);
+
+        // Edit income.
+        var editedIncome = a.request("PUT", "/api/expenses/" + incomeNoMethodId, "application/json",
+                json.writeValueAsString(new Expenses.Expense(
+                        incomeNoMethodId, "Salário ajustado", 260000L, date, "Salário", PaymentMethod.pix, EntryKind.income)),
+                null);
+        assertThat(editedIncome.statusCode()).isEqualTo(200);
+        assertThat(json.readTree(editedIncome.body()).get("amount").asLong()).isEqualTo(260000L);
+        assertThat(json.readTree(editedIncome.body()).get("paymentMethod").asString()).isEqualTo("pix");
+        assertThat(json.readTree(editedIncome.body()).get("kind").asString()).isEqualTo("income");
+
+        // Cannot convert income into installments.
+        var convertIncome = a.request("PUT", "/api/expenses/" + incomeNoMethodId + "/installments", "application/json",
+                json.writeValueAsString(new Expenses.InstallmentInput(
+                        incomeNoMethodId, "Salário parcelado", 260000L, date, "Salário", PaymentMethod.credit, 2)),
+                null);
+        assertThat(convertIncome.statusCode()).isEqualTo(400);
+        assertThat(convertIncome.headers().firstValue("X-Budgeting-Error")).contains("income-cannot-be-installment");
+
+        // Cannot change existing installment entry into income.
+        UUID groupId = UUID.randomUUID();
+        var installmentRes = a.request("POST", "/api/expenses/installments", "application/json",
+                json.writeValueAsString(new Expenses.InstallmentInput(
+                        groupId, "Notebook fictício", 200000L, date, "Mercado", PaymentMethod.credit, 2)),
+                null);
+        assertThat(installmentRes.statusCode()).isEqualTo(201);
+        var part1 = json.readTree(installmentRes.body()).get(0);
+        assertThat(part1.get("kind").asString()).isEqualTo("expense");
+        UUID part1Id = UUID.fromString(part1.get("id").asString());
+        var installmentToIncome = a.request("PUT", "/api/expenses/" + part1Id, "application/json",
+                json.writeValueAsString(new Expenses.Expense(
+                        part1Id, "Notebook virou entrada", 100000L, date, "Mercado", null, EntryKind.income)),
+                null);
+        assertThat(installmentToIncome.statusCode()).isEqualTo(400);
+        assertThat(installmentToIncome.headers().firstValue("X-Budgeting-Error"))
+                .contains("income-cannot-be-installment");
+
+        // Account isolation on income entries.
+        assertThat(b.read("/api/expenses?kind=income")).isEqualTo("[]");
+        assertThat(b.request("PUT", "/api/expenses/" + incomeNoMethodId, "application/json",
+                json.writeValueAsString(new Expenses.Expense(
+                        incomeNoMethodId, "Intrusão", 100L, date, "Salário", null, EntryKind.income)),
+                null).statusCode()).isEqualTo(404);
+        assertThat(b.request("DELETE", "/api/expenses/" + incomeNoMethodId, "application/json", "", null).statusCode())
+                .isEqualTo(404);
+
+        // Delete income.
+        assertThat(a.request("DELETE", "/api/expenses/" + incomeNoMethodId, "application/json", "", null).statusCode())
+                .isEqualTo(204);
+        assertThat(idsFrom(a.read("/api/expenses?kind=income"))).containsExactly(incomePixId.toString());
     }
 
     private List<String> idsFrom(String body) {

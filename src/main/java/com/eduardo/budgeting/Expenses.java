@@ -27,10 +27,20 @@ class Expenses {
     record Expense(@NotNull UUID id, @NotBlank @Size(max=240) String description,
                    @NotNull @Min(1) @Max(99999999999L) Long amount, @NotNull LocalDate date,
                    @NotBlank @Size(max=80) String category,
-                   @NotNull PaymentMethod paymentMethod,
+                   PaymentMethod paymentMethod,
+                   EntryKind kind,
                    UUID installmentGroup, Integer installmentNumber, Integer installmentTotal) {
         Expense(UUID id, String description, Long amount, LocalDate date, String category, PaymentMethod paymentMethod) {
-            this(id, description, amount, date, category, paymentMethod, null, null, null);
+            this(id, description, amount, date, category, paymentMethod, EntryKind.expense, null, null, null);
+        }
+        Expense(UUID id, String description, Long amount, LocalDate date, String category, PaymentMethod paymentMethod,
+                EntryKind kind) {
+            this(id, description, amount, date, category, paymentMethod, kind, null, null, null);
+        }
+        Expense(UUID id, String description, Long amount, LocalDate date, String category, PaymentMethod paymentMethod,
+                UUID installmentGroup, Integer installmentNumber, Integer installmentTotal) {
+            this(id, description, amount, date, category, paymentMethod, EntryKind.expense,
+                    installmentGroup, installmentNumber, installmentTotal);
         }
     }
     record InstallmentInput(@NotNull UUID id, @NotBlank @Size(max=240) String description,
@@ -47,7 +57,7 @@ class Expenses {
     record CategoryView(String name, String icon) {}
     private record CategoryRow(String name, String icon) {}
     private static final String SELECT = """
-            select e.id, e.description, e.amount, e.date, c.name as category, e.payment_method,
+            select e.id, e.description, e.amount, e.date, c.name as category, e.payment_method, e.kind,
                    e.installment_group, e.installment_number, e.installment_total
             from expense e join category c on c.owner=e.owner and c.normalized=e.category_key
             where e.owner=:owner
@@ -67,7 +77,8 @@ class Expenses {
                           @RequestParam(required = false) String q,
                           @RequestParam(required = false) Long minAmount,
                           @RequestParam(required = false) Long maxAmount,
-                          @RequestParam(required = false) PaymentMethod paymentMethod) {
+                          @RequestParam(required = false) PaymentMethod paymentMethod,
+                          @RequestParam(required = false) EntryKind kind) {
         if ((from != null && to != null && from.isAfter(to))
                 || (minAmount != null && minAmount < 1)
                 || (maxAmount != null && maxAmount < 1)
@@ -108,6 +119,10 @@ class Expenses {
         if (paymentMethod != null) {
             sql.append(" and e.payment_method = :paymentMethod");
             params.put("paymentMethod", paymentMethod.name());
+        }
+        if (kind != null) {
+            sql.append(" and e.kind = :kind");
+            params.put("kind", kind.name());
         }
         sql.append(" order by e.date desc, e.id");
         return db.sql(sql.toString()).params(params).query(Expense.class).list();
@@ -189,15 +204,18 @@ class Expenses {
     @ResponseStatus(HttpStatus.CREATED)
     Expense create(Principal user, @RequestBody @Valid Expense input, HttpServletResponse response) {
         var owner = owner(user);
+        EntryKind kind = resolveKind(input.kind());
+        requirePaymentMethodForExpense(kind, input.paymentMethod(), response);
         String category = input.category().strip();
         requireCategory(owner, category, response);
+        String paymentMethod = input.paymentMethod() == null ? null : input.paymentMethod().name();
         int inserted;
         try {
             inserted = db.sql("""
-                    insert into expense(owner,id,description,amount,date,category_key,payment_method)
-                    values(?,?,?,?,?,lower(trim(?)),?) on conflict (owner,id) do nothing
+                    insert into expense(owner,id,description,amount,date,category_key,payment_method,kind)
+                    values(?,?,?,?,?,lower(trim(?)),?,?) on conflict (owner,id) do nothing
                     """).params(owner, input.id(), input.description().strip(), input.amount(), input.date(), category,
-                    input.paymentMethod().name()).update();
+                    paymentMethod, kind.name()).update();
         } catch (DataIntegrityViolationException e) {
             throw categoryNotFound(response);
         }
@@ -205,7 +223,8 @@ class Expenses {
         if (inserted == 0 && !(saved.description().equals(input.description().strip()) &&
                 saved.amount().equals(input.amount()) && saved.date().equals(input.date()) &&
                 saved.category().equalsIgnoreCase(category) &&
-                Objects.equals(saved.paymentMethod(), input.paymentMethod()))) {
+                Objects.equals(saved.paymentMethod(), input.paymentMethod()) &&
+                saved.kind() == kind)) {
             response.setHeader("X-Budgeting-Error", "expense-retry-conflict");
             throw new ResponseStatusException(HttpStatus.CONFLICT);
         }
@@ -243,20 +262,26 @@ class Expenses {
     Expense edit(Principal user, @PathVariable UUID id, @RequestBody @Valid Expense input, HttpServletResponse response) {
         if (!id.equals(input.id())) throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
         var owner = owner(user);
+        EntryKind targetKind = resolveKind(input.kind());
         Expense existing = find(owner, id);
+        if (existing.installmentGroup() != null && targetKind == EntryKind.income) {
+            throw incomeCannotBeInstallment(response);
+        }
+        requirePaymentMethodForExpense(targetKind, input.paymentMethod(), response);
         if (existing.installmentGroup() != null && input.paymentMethod() != PaymentMethod.credit) {
             throw installmentsRequireCredit(response);
         }
         String category = input.category().strip();
         requireCategory(owner, category, response);
+        String paymentMethod = input.paymentMethod() == null ? null : input.paymentMethod().name();
         try {
             int updated = db.sql("""
                     update expense
-                    set description=?,amount=?,date=?,category_key=lower(trim(?)),payment_method=?
+                    set description=?,amount=?,date=?,category_key=lower(trim(?)),payment_method=?,kind=?
                     where owner=? and id=?
                     """)
                     .params(input.description().strip(), input.amount(), input.date(), category,
-                            input.paymentMethod().name(), owner, id)
+                            paymentMethod, targetKind.name(), owner, id)
                     .update();
             if (updated == 0) throw new ResponseStatusException(HttpStatus.NOT_FOUND);
         } catch (DataIntegrityViolationException e) {
@@ -272,8 +297,11 @@ class Expenses {
                                           HttpServletResponse response) {
         if (!id.equals(input.id())) throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
         var owner = owner(user);
-        String category = validateInstallmentInput(owner, input, response);
         Expense existing = find(owner, id);
+        if (existing.kind() == EntryKind.income) {
+            throw incomeCannotBeInstallment(response);
+        }
+        String category = validateInstallmentInput(owner, input, response);
         UUID groupId = existing.id();
         List<Expense> expected = buildExpectedInstallments(owner, groupId, input, category, true);
         if (existing.installmentGroup() != null) {
@@ -294,7 +322,7 @@ class Expenses {
                     update expense
                     set description=?, amount=?, date=?, category_key=lower(trim(?)),
                         payment_method=?, installment_group=?, installment_number=1, installment_total=?
-                    where owner=? and id=? and installment_group is null
+                    where owner=? and id=? and installment_group is null and kind='expense'
                     """)
                     .params(first.description(), first.amount(), first.date(), category,
                             PaymentMethod.credit.name(), groupId, first.installmentTotal(), owner, groupId)
@@ -379,14 +407,14 @@ class Expenses {
         for (Expense installment : installments) {
             try {
                 inserted += db.sql("""
-                        insert into expense(owner,id,description,amount,date,category_key,payment_method,
+                        insert into expense(owner,id,description,amount,date,category_key,payment_method,kind,
                                             installment_group,installment_number,installment_total)
-                        values(?,?,?,?,?,lower(trim(?)),?,?,?,?)
+                        values(?,?,?,?,?,lower(trim(?)),?,?,?,?,?)
                         on conflict do nothing
                         """)
                         .params(owner, installment.id(), installment.description(), installment.amount(),
-                                installment.date(), category, PaymentMethod.credit.name(), groupId,
-                                installment.installmentNumber(), installment.installmentTotal())
+                                installment.date(), category, PaymentMethod.credit.name(), EntryKind.expense.name(),
+                                groupId, installment.installmentNumber(), installment.installmentTotal())
                         .update();
             } catch (DataIntegrityViolationException e) {
                 throw categoryNotFound(response);
@@ -406,6 +434,7 @@ class Expenses {
                     || !actual.date().equals(target.date())
                     || !actual.category().equalsIgnoreCase(target.category())
                     || !Objects.equals(actual.paymentMethod(), target.paymentMethod())
+                    || actual.kind() != target.kind()
                     || !Objects.equals(actual.installmentGroup(), target.installmentGroup())
                     || !Objects.equals(actual.installmentNumber(), target.installmentNumber())
                     || !Objects.equals(actual.installmentTotal(), target.installmentTotal())) {
@@ -425,6 +454,20 @@ class Expenses {
     }
     private static ResponseStatusException invalidCategoryIcon(HttpServletResponse response) {
         response.setHeader("X-Budgeting-Error", "invalid-category-icon");
+        return new ResponseStatusException(HttpStatus.BAD_REQUEST);
+    }
+    private static EntryKind resolveKind(EntryKind kind) {
+        return kind == null ? EntryKind.expense : kind;
+    }
+    private static void requirePaymentMethodForExpense(EntryKind kind, PaymentMethod paymentMethod,
+                                                       HttpServletResponse response) {
+        if (kind == EntryKind.expense && paymentMethod == null) {
+            response.setHeader("X-Budgeting-Error", "payment-method-required");
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
+        }
+    }
+    private static ResponseStatusException incomeCannotBeInstallment(HttpServletResponse response) {
+        response.setHeader("X-Budgeting-Error", "income-cannot-be-installment");
         return new ResponseStatusException(HttpStatus.BAD_REQUEST);
     }
     private static ResponseStatusException installmentsRequireCredit(HttpServletResponse response) {

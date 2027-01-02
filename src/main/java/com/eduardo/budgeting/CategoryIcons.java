@@ -41,12 +41,14 @@ final class CategoryIcons {
             new Rule("gamepad", "jogo", "game", "console", "steam", "playstation", "xbox", "nintendo", "hobby"),
             new Rule("music", "musica", "spotify", "show", "instrumento", "audio", "disco"),
             new Rule("film", "lazer", "cinema", "streaming", "netflix", "teatro", "evento", "entretenimento", "diversao"),
-            new Rule("gift", "presente", "aniversario", "doacao", "festa", "casamento"),
+            new Rule("gift", "presente", "aniversario", "doacao", "festa", "casamento", "mesada", "premio"),
             new Rule("wrench", "manutencao", "conserto", "oficina", "reforma", "ferramenta", "servico"),
             new Rule("phone", "celular", "telefone", "recarga", "chip"),
             new Rule("laptop", "tecnologia", "informatica", "eletronico", "software", "assinatura", "nuvem", "computador"),
-            new Rule("briefcase", "trabalho", "escritorio", "profissional", "negocio", "empresa"),
-            new Rule("bank", "financa", "imposto", "taxa", "banco", "investimento", "seguro", "tarifa", "juros", "cartao"),
+            new Rule("briefcase", "trabalho", "escritorio", "profissional", "negocio", "empresa",
+                    "salario", "freela", "freelance", "renda", "pagamento", "pro labore", "pro-labore", "bonus", "comissao"),
+            new Rule("bank", "financa", "imposto", "taxa", "banco", "investimento", "seguro", "tarifa", "juros", "cartao",
+                    "reembolso", "estorno", "dividendo", "rendimento", "transferencia"),
             new Rule("bag", "compra", "loja", "shopping", "acessorio", "beleza", "cosmetico", "perfume"),
             new Rule("receipt", "conta", "boleto", "despesa", "fatura", "outro")
     );
@@ -73,12 +75,23 @@ final class CategoryIcons {
         String normalized = normalizeText(categoryName);
         for (Rule rule : FALLBACK_RULES) {
             for (String keyword : rule.keywords()) {
-                if (normalized.contains(keyword)) {
+                if (matchesKeyword(normalized, keyword)) {
                     return rule.icon();
                 }
             }
         }
         return DEFAULT_ICON;
+    }
+
+    private static boolean matchesKeyword(String normalized, String keyword) {
+        int index = normalized.indexOf(keyword);
+        while (index >= 0) {
+            if (index == 0 || !Character.isLetterOrDigit(normalized.charAt(index - 1))) {
+                return true;
+            }
+            index = normalized.indexOf(keyword, index + 1);
+        }
+        return false;
     }
 
     private static String normalizeText(String value) {
