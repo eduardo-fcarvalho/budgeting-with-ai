@@ -31,3 +31,13 @@ Na PWA, o editor de gastos exibe um seletor obrigatório de forma de pagamento (
 de forma de pagamento para pré-selecionar o campo, e as opções de parcelamento ficam visíveis apenas
 quando `Crédito` está selecionado. [Roteiro do piloto](../versoes/piloto.md#entregue) ·
 [ADR 0005](0005-voz-google-genai.md) · [ADR 0008](0008-parcelamento-mensal.md) · [Issue #50](https://github.com/eduardo-fcarvalho/budgeting-with-ai/issues/50)
+
+## Atualização na Issue #62
+
+Com a introdução de **entradas de dinheiro** (`expense.kind = 'income'`, `V7__entry_kind.sql`),
+`paymentMethod` passou a ser obrigatório apenas para gastos (`expense`, retornando `400` com
+`X-Budgeting-Error: payment-method-required` quando ausente). Para entradas (`income`), a forma de
+recebimento é opcional (`null` permitido), parcelamentos são bloqueados
+(`400 income-cannot-be-installment`) e os rascunhos por voz nunca inferem `credit` automaticamente.
+Consulte a [ADR 0011](0011-entradas-saldo-e-atalho-manual.md) e a
+[Issue #62](https://github.com/eduardo-fcarvalho/budgeting-with-ai/issues/62).
