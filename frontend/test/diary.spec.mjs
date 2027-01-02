@@ -1,7 +1,7 @@
 import { test, expect } from "@playwright/test";
 import { createServer } from "node:http";
 import { readFile } from "node:fs/promises";
-import { extname } from "node:path";
+import { extname, join } from "node:path";
 
 const profiles = new Map();
 const accountCategories = new Map();
@@ -3560,10 +3560,12 @@ test("entradas, saldo, atalho manual, rascunho de voz, gráficos e evidências v
     expect(box.height).toBeGreaterThanOrEqual(44);
   }
 
-  // Screenshot 1: Início claro
-  const shotDir = "/home/eduardo/.gemini/antigravity/brain/7beb394b-a825-4cbb-8e1f-8c17ddd9bc19";
-  await page.waitForTimeout(350);
-  await page.screenshot({ path: `${shotDir}/inicio-saldo-claro.png`, fullPage: false, animations: "disabled" });
+  // Screenshot 1: Início claro (habilitado via SAVE_SCREENSHOTS=<dir>)
+  const shotDir = process.env.SAVE_SCREENSHOTS;
+  if (shotDir) {
+    await page.waitForTimeout(350);
+    await page.screenshot({ path: join(shotDir, "inicio-saldo-claro.png"), fullPage: false, animations: "disabled" });
+  }
 
   // Checar 360px também sem overflow
   await page.setViewportSize({ width: 360, height: 800 });
@@ -3575,8 +3577,10 @@ test("entradas, saldo, atalho manual, rascunho de voz, gráficos e evidências v
   await page.getByRole("button", { name: "Tema escuro" }).click();
   await page.getByRole("button", { name: "Início" }).click();
   await expect(heroBalance).toBeVisible();
-  await page.waitForTimeout(350);
-  await page.screenshot({ path: `${shotDir}/inicio-saldo-escuro.png`, fullPage: false, animations: "disabled" });
+  if (shotDir) {
+    await page.waitForTimeout(350);
+    await page.screenshot({ path: join(shotDir, "inicio-saldo-escuro.png"), fullPage: false, animations: "disabled" });
+  }
 
   // Voltar ao claro para demais screenshots
   await page.getByRole("button", { name: "Ajustes" }).click();
@@ -3613,8 +3617,10 @@ test("entradas, saldo, atalho manual, rascunho de voz, gráficos e evidências v
   await incomeEditor.getByLabel("Descrição").fill("Dividendos mensais");
   await incomeEditor.getByLabel("Categoria", { exact: true }).selectOption("Renda");
   // Screenshot 3: Editor em modo Entrada
-  await page.waitForTimeout(350);
-  await page.screenshot({ path: `${shotDir}/editor-entrada.png`, fullPage: false, animations: "disabled" });
+  if (shotDir) {
+    await page.waitForTimeout(350);
+    await page.screenshot({ path: join(shotDir, "editor-entrada.png"), fullPage: false, animations: "disabled" });
+  }
   const styledInEditor = await page.locator("[style]").evaluateAll((els) =>
     els
       .filter((el) => (el.getAttribute("style") ?? "").trim().length > 0)
@@ -3665,10 +3671,12 @@ test("entradas, saldo, atalho manual, rascunho de voz, gráficos e evidências v
   expect(await page.locator("[style]").count()).toBe(0);
 
   // Screenshot 4: Histórico com filtro Todos/Gastos/Entradas e 2 linhas na Evolução
-  await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
-  await page.waitForTimeout(350);
-  await page.screenshot({ path: `${shotDir}/historico-filtro-evolucao.png`, fullPage: true, animations: "disabled" });
-  await page.evaluate(() => window.scrollTo(0, 0));
+  if (shotDir) {
+    await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
+    await page.waitForTimeout(350);
+    await page.screenshot({ path: join(shotDir, "historico-filtro-evolucao.png"), fullPage: true, animations: "disabled" });
+    await page.evaluate(() => window.scrollTo(0, 0));
+  }
 
   // Renomeação do filtro avançado Tipo -> Parcelamento
   await page.getByRole("button", { name: "Filtros", exact: true }).click();
