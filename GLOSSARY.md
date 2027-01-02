@@ -1,7 +1,13 @@
-# Gastos pessoais
+# Diário financeiro pessoal
 
-**Gasto** é uma despesa confirmada por uma pessoa, com descrição, valor em reais, data, categoria e forma de pagamento (`Pix`, `Crédito`, `Débito` ou `Dinheiro`).
+**Lançamento** é um registro confirmado por uma pessoa no diário — pode ser um **gasto** ou uma **entrada**.
 
-**Rascunho** é a proposta editável de um gasto. Descartá-lo preserva o histórico e as categorias.
+**Gasto** é uma saída confirmada por uma pessoa, com descrição, valor em reais, data, categoria pessoal, forma de pagamento obrigatória (`Pix`, `Crédito`, `Débito` ou `Dinheiro`) e parcelamento opcional no crédito.
 
-**Categoria pessoal** é um nome usado por uma pessoa para agrupar seus gastos.
+**Entrada** é um dinheiro recebido confirmado por uma pessoa (como salário, freelance, reembolso ou estorno), com descrição, valor em reais, data, categoria pessoal, forma de recebimento opcional e sem parcelamento.
+
+**Saldo do período** é a diferença líquida `Entradas − Gastos` dos lançamentos dentro do período exibido.
+
+**Rascunho** é a proposta editável de um gasto ou entrada (gerada por voz ou preenchida manualmente). Descartá-lo preserva o histórico e as categorias.
+
+**Categoria pessoal** é um nome usado por uma pessoa para agrupar seus gastos ou entradas.

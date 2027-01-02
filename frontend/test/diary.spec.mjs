@@ -1,7 +1,7 @@
 import { test, expect } from "@playwright/test";
 import { createServer } from "node:http";
 import { readFile } from "node:fs/promises";
-import { extname } from "node:path";
+import { extname, join } from "node:path";
 
 const profiles = new Map();
 const accountCategories = new Map();
@@ -167,8 +167,15 @@ test.beforeAll(async () => {
           paymentMethod: "pix",
         });
       }
-      if (path === "/api/expenses" && req.method === "GET")
-        return send([...rows.values()]);
+      if (path === "/api/expenses" && req.method === "GET") {
+        const kindParam = new URL(req.url, "http://localhost").searchParams.get("kind");
+        const list = [...rows.values()];
+        return send(
+          kindParam === "income" || kindParam === "expense"
+            ? list.filter((row) => (row.kind ?? "expense") === kindParam)
+            : list,
+        );
+      }
       if (path === "/api/categories" && req.method === "GET") {
         return send(
           [...categories]
@@ -348,21 +355,35 @@ test.beforeAll(async () => {
           return res.end();
         }
         const row = JSON.parse(body);
+        const kind = row.kind === "income" ? "income" : "expense";
         if (!categories.has(row.category)) {
           res.setHeader("X-Budgeting-Error", "category-not-found");
           return send({}, 400);
         }
+        if (kind === "expense" && !row.paymentMethod) {
+          res.setHeader("X-Budgeting-Error", "payment-method-required");
+          return send({}, 400);
+        }
         const existing = rows.get(row.id);
+        if (req.method === "PUT" && existing?.installmentGroup && kind === "income") {
+          res.setHeader("X-Budgeting-Error", "income-cannot-be-installment");
+          return send({}, 400);
+        }
+        const normalized = {
+          ...row,
+          kind,
+          paymentMethod: row.paymentMethod ?? null,
+        };
         const saved = req.method === "PUT" && existing
           ? {
-              ...row,
+              ...normalized,
               ...(existing.installmentGroup ? {
                 installmentGroup: existing.installmentGroup,
                 installmentNumber: existing.installmentNumber,
                 installmentTotal: existing.installmentTotal,
               } : {}),
             }
-          : row;
+          : normalized;
         rows.set(saved.id, saved);
         return send(saved, req.method === "POST" ? 201 : 200);
       }
@@ -483,7 +504,7 @@ test("limite de login informa o excesso e permite tentar entrar novamente", asyn
   await expect(notice).toBeVisible();
   await page.unroute(endpoint);
   await page.getByRole("button", { name: "Entrar no Ecoa" }).click();
-  await expect(page.getByRole("heading", { name: "Meus gastos" })).toHaveClass("sr-only");
+  await expect(page.getByRole("heading", { name: "Meu diário" })).toHaveClass("sr-only");
   await expect(page.locator(".brand:visible")).toHaveText("Ecoa");
   await expect(notice).toHaveCount(0);
 });
@@ -493,7 +514,7 @@ for (const [endpoint, status] of [["session", 503], ["expenses", 503], ["categor
     const { saved, email, expense } = await synchronizedDiary(page);
     const lastSync = page.getByText(/^Última sincronização/);
     const previouslySyncedAt = await lastSync.textContent();
-    const add = page.getByRole("button", { name: "Novo gasto" });
+    const add = page.getByRole("button", { name: "Novo lançamento por voz" });
     const notice = page.getByText(status === 429
       ? "Muitas solicitações. O histórico está disponível apenas para consulta. Aguarde e tente atualizar."
       : "Serviço temporariamente indisponível. O histórico está disponível apenas para consulta.");
@@ -529,7 +550,7 @@ test("reabrir no erro 502 usa a página sincronizada quando ela está em cache",
   readFailures.set("/api/session", 503);
   expect((await page.reload()).status()).toBe(200);
   await expect(saved).toBeVisible();
-  await expect(page.getByRole("button", { name: "Novo gasto" })).toBeDisabled();
+  await expect(page.getByRole("button", { name: "Novo lançamento por voz" })).toBeDisabled();
   readFailures.delete("/api/session");
 
   readFailures.set("/", 404);
@@ -732,7 +753,7 @@ for (const operation of ["criação", "edição", "exclusão"]) {
         await expect(saved).toHaveCount(0);
       } else {
         if (operation === "criação") {
-          await page.getByRole("button", { name: "Novo gasto" }).click();
+          await page.getByRole("button", { name: "Novo lançamento por voz" }).click();
           await page.getByRole("button", { name: "Preencher manualmente" }).click();
         } else {
           await page.getByRole("button", { name: expense.description }).click();
@@ -776,7 +797,7 @@ for (const operation of ["criação", "edição", "exclusão"]) {
     await retryAfterRecovery.click();
     await expect(warning).toHaveCount(0);
     await expect(lastSync).not.toHaveText(originalSync);
-    await expect(page.getByRole("button", { name: "Novo gasto" })).toBeEnabled();
+    await expect(page.getByRole("button", { name: "Novo lançamento por voz" })).toBeEnabled();
     if (operation === "exclusão") await expect(saved).toHaveCount(0);
     else await expect(page.getByRole("heading", { name: formText })).toBeVisible();
     expect(sessionRequests).toBe(0);
@@ -800,7 +821,7 @@ test("conflito de repetição mantém campos e cópia sem revalidar a sessão", 
       headers: { "X-Budgeting-Error": "expense-retry-conflict" },
     });
   });
-  await page.getByRole("button", { name: "Novo gasto" }).click();
+  await page.getByRole("button", { name: "Novo lançamento por voz" }).click();
   await page.getByRole("button", { name: "Preencher manualmente" }).click();
   const editor = page.getByRole("dialog", { name: "Novo gasto" });
   const description = editor.getByLabel("Descrição");
@@ -850,11 +871,11 @@ test("consulta offline e logout eliminam o histórico em todas as abas", async (
   accountCategories.set("a@example.test", new Set(["Restaurantes"]));
   await page.goto(url);
   await login(page, "a@example.test");
-  const add = page.getByRole("button", { name: "Novo gasto" });
+  const add = page.getByRole("button", { name: "Novo lançamento por voz" });
   await expect(add).toBeEnabled();
   const bounds = await add.boundingBox();
-  expect(bounds.width).toBeGreaterThanOrEqual(56);
-  expect(bounds.height).toBeGreaterThanOrEqual(56);
+  expect(bounds.width).toBeGreaterThanOrEqual(52);
+  expect(bounds.height).toBeGreaterThanOrEqual(52);
   expect(bounds.x + bounds.width).toBeLessThanOrEqual(page.viewportSize().width);
   await add.click();
   await page.getByRole("dialog", { name: "Registro por voz" })
@@ -889,7 +910,7 @@ test("consulta offline e logout eliminam o histórico em todas as abas", async (
   await expect(
     page.getByRole("heading", { name: "Almoço de teste" }),
   ).toBeVisible();
-  await expect(page.getByRole("button", { name: "Novo gasto" })).toBeDisabled();
+  await expect(page.getByRole("button", { name: "Novo lançamento por voz" })).toBeDisabled();
   await expect(page.getByRole("button", { name: "Editar" })).toHaveCount(0);
   const cachedPaths = await page.evaluate(async () => {
     const entries = await Promise.all((await caches.keys()).map(async (key) =>
@@ -907,10 +928,10 @@ test("consulta offline e logout eliminam o histórico em todas as abas", async (
   await expect.poll(() => account).toBeNull();
   await login(page, "b@example.test");
   await expect(
-    page.getByText("Nenhum gasto em", { exact: false }),
+    page.getByText("Nenhum lançamento em", { exact: false }),
   ).toBeVisible();
   await expect(
-    second.getByText("Nenhum gasto em", { exact: false }),
+    second.getByText("Nenhum lançamento em", { exact: false }),
   ).toBeVisible();
   await expect(page.getByText("Almoço de teste")).toHaveCount(0);
   expect((await cachedHistoryCounts(page)).expenses).toBe(0);
@@ -962,7 +983,7 @@ test("sair revoga a sessão mesmo quando a cópia offline não pode ser apagada"
   await page.getByRole("button", { name: "Verificar conexão" }).click();
   await expect.poll(() => cachedHistoryCounts(page)).toEqual({ snapshots: 0, expenses: 0 });
   await login(page, "nova-conta@example.test");
-  await expect(page.getByText("Nenhum gasto em", { exact: false })).toBeVisible();
+  await expect(page.getByText("Nenhum lançamento em", { exact: false })).toBeVisible();
   await expect(saved).toHaveCount(0);
 });
 
@@ -984,7 +1005,7 @@ test("sessão revogada enquanto offline elimina a cópia ao reconectar", async (
   account = null;
   await page.reload();
   await expect(saved).toBeVisible();
-  await expect(page.getByRole("button", { name: "Novo gasto" })).toBeDisabled();
+  await expect(page.getByRole("button", { name: "Novo lançamento por voz" })).toBeDisabled();
 
   const sessionCheck = page.waitForResponse((response) => response.url() === url + "/api/session");
   await context.setOffline(false);
@@ -1005,10 +1026,10 @@ test("voz abre rascunho editável e descartar mantém o histórico intacto", asy
   await login(page, "voz@example.test");
   let requests = 0;
   page.on("request", (request) => { if (request.url() === url + "/api/drafts") requests++; });
-  await page.getByRole("button", { name: "Novo gasto" }).click();
+  await page.getByRole("button", { name: "Novo lançamento por voz" }).click();
   await expect(page.getByRole("dialog", { name: "Registro por voz" })).toBeVisible();
-  await expect(page.getByRole("button", { name: "Gravar gasto" })).toBeFocused();
-  await page.getByRole("button", { name: "Gravar gasto" }).click();
+  await expect(page.getByRole("button", { name: "Gravar lançamento" })).toBeFocused();
+  await page.getByRole("button", { name: "Gravar lançamento" }).click();
   const stop = page.getByRole("button", { name: "Parar e interpretar" });
   await expect(stop).toBeEnabled();
   // Allow the fake microphone to deliver at least one audio frame.
@@ -1036,7 +1057,7 @@ test("voz abre rascunho editável e descartar mantém o histórico intacto", asy
   expect(requests).toBe(1);
   expect(profiles.get(account).size).toBe(0);
   await expect(
-    page.getByText("Nenhum gasto em", { exact: false }),
+    page.getByText("Nenhum lançamento em", { exact: false }),
   ).toBeVisible();
 });
 
@@ -1057,7 +1078,7 @@ test("atalho do manifesto abre a voz e preserva a alternativa de um toque", asyn
   await page.goto(new URL(shortcut.url, url).href);
   await login(page, "atalho@example.test");
   await expect(page.getByRole("dialog")).toBeVisible();
-  const start = page.getByRole("button", { name: "Gravar gasto", exact: true });
+  const start = page.getByRole("button", { name: "Gravar lançamento", exact: true });
   await expect(start).toBeFocused();
   await expect(page).toHaveURL(url + "/");
   await page.getByRole("button", { name: "Fechar", exact: true }).click();
@@ -1086,7 +1107,7 @@ test("atalho instalado abre a voz sem capturar até o toque explícito", async (
   });
   await page.goto(url + "/?acao=gravar");
   await login(page, "instalado@example.test");
-  const start = page.getByRole("button", { name: "Gravar gasto", exact: true });
+  const start = page.getByRole("button", { name: "Gravar lançamento", exact: true });
   const stop = page.getByRole("button", { name: "Parar e interpretar" });
   await expect(start).toBeFocused();
   expect(await page.evaluate(() => window.captureStarts)).toBe(0);
@@ -1158,7 +1179,7 @@ test("totais por categoria acompanham o período e filtram o histórico", async 
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
   await filtered.focus();
   await page.keyboard.press("Enter");
-  const recentTitle = page.getByRole("heading", { name: "Gastos recentes" });
+  const recentTitle = page.getByRole("heading", { name: "Lançamentos recentes" });
   await expect(recentTitle).toBeFocused();
   await expect(recentTitle).toBeInViewport();
   await expect(page).toHaveURL(url + "/");
@@ -1196,7 +1217,7 @@ test("tema segue o sistema e lembra a escolha no diário e no login", async ({
   await expect(toggle).toHaveAttribute("aria-pressed", "false");
   await toggle.click();
   await login(page, "tema@example.test");
-  await expect(page.getByRole("heading", { name: "Meus gastos" })).toHaveClass("sr-only");
+  await expect(page.getByRole("heading", { name: "Meu diário" })).toHaveClass("sr-only");
   await page.getByRole("button", { name: "Ajustes" }).click();
   await expect(toggle).toHaveAttribute("aria-pressed", "true");
   await expect(root).toHaveCSS("color-scheme", "dark");
@@ -1263,7 +1284,7 @@ test("navegação responsiva, foco do editor e movimento reduzido", async ({ pag
   await page.goto(url);
   await login(page, email);
   const nav = page.getByRole("navigation", { name: "Navegação principal" });
-  const add = nav.getByRole("button", { name: "Novo gasto" });
+  const add = nav.getByRole("button", { name: "Novo lançamento por voz" });
   await expect(add).toBeEnabled();
   await expect(page.locator(".category-donut-svg")).toHaveCount(1);
   await expect(page.locator(".legend-other-toggle")).toContainText("Outras (1 categoria)");
@@ -1273,8 +1294,8 @@ test("navegação responsiva, foco do editor e movimento reduzido", async ({ pag
     await page.setViewportSize({ width, height: 852 });
     const bounds = await add.boundingBox();
     if (width < 1024) {
-      expect(bounds.width).toBeGreaterThanOrEqual(56);
-      expect(bounds.height).toBeGreaterThanOrEqual(56);
+      expect(bounds.width).toBeGreaterThanOrEqual(52);
+      expect(bounds.height).toBeGreaterThanOrEqual(52);
       expect(bounds.x + bounds.width).toBeLessThanOrEqual(width);
     } else {
       expect(bounds.width).toBeGreaterThanOrEqual(44);
@@ -1306,7 +1327,7 @@ test("navegação responsiva, foco do editor e movimento reduzido", async ({ pag
   await page.getByRole("button", { name: "Mês anterior" }).click();
   await expect(page.getByRole("button", { name: "Limpar filtros" })).toHaveCount(0);
   await page.goBack();
-  await expect(page.getByRole("heading", { name: "Meus gastos" })).toHaveClass("sr-only");
+  await expect(page.getByRole("heading", { name: "Meu diário" })).toHaveClass("sr-only");
 
   await add.click();
   await page.getByRole("dialog", { name: "Registro por voz" })
@@ -1358,8 +1379,8 @@ test("limite de voz gera um rascunho que só é salvo ao confirmar", async ({ pa
   page.on("request", (request) => {
     if (request.url() === url + "/api/drafts") requests++;
   });
-  await page.getByRole("button", { name: "Novo gasto" }).click();
-  await page.getByRole("button", { name: "Gravar gasto" }).click();
+  await page.getByRole("button", { name: "Novo lançamento por voz" }).click();
+  await page.getByRole("button", { name: "Gravar lançamento" }).click();
   const stop = page.getByRole("button", { name: "Parar e interpretar" });
   await expect(stop).toBeEnabled();
   // Let the fake microphone deliver audio before moving the browser clock.
@@ -1383,7 +1404,7 @@ test("protege o preenchimento ao fechar e aceita moeda copiada", async ({ page }
   accountCategories.set(email, new Set(["Casa"]));
   await page.goto(url);
   await login(page, email);
-  const add = page.getByRole("button", { name: "Novo gasto" });
+  const add = page.getByRole("button", { name: "Novo lançamento por voz" });
   await add.click();
   await page.getByRole("dialog", { name: "Registro por voz" })
     .getByRole("button", { name: "Preencher manualmente" }).click();
@@ -1435,7 +1456,7 @@ test("o rascunho de voz só substitui o preenchimento se escolhido", async ({ pa
   page.on("request", (request) => {
     if (request.url() === url + "/api/drafts") drafts++;
   });
-  await page.getByRole("button", { name: "Novo gasto" }).click();
+  await page.getByRole("button", { name: "Novo lançamento por voz" }).click();
   await page.getByRole("dialog", { name: "Registro por voz" })
     .getByRole("button", { name: "Preencher manualmente" }).click();
   const price = page.getByLabel("Valor (R$)", { exact: true });
@@ -1445,7 +1466,7 @@ test("o rascunho de voz só substitui o preenchimento se escolhido", async ({ pa
   const recordDraft = async () => {
     await page.getByRole("dialog", { name: "Novo gasto" })
       .getByRole("button", { name: "Registrar por voz" }).click();
-    await page.getByRole("button", { name: "Gravar gasto" }).click();
+    await page.getByRole("button", { name: "Gravar lançamento" }).click();
     const stop = page.getByRole("button", { name: "Parar e interpretar" });
     await expect(stop).toBeEnabled();
     // Allow the fake recording device to supply audio frames before stopping.
@@ -1538,17 +1559,17 @@ test("o Início oculta o título visualmente, remove o card de voz e abre o grav
   await page.goto(url);
   await login(page, email);
   await expect(page.locator(".voice-card")).toHaveCount(0);
-  const homeHeading = page.getByRole("heading", { level: 1, name: "Meus gastos" });
+  const homeHeading = page.getByRole("heading", { level: 1, name: "Meu diário" });
   await expect(homeHeading).toHaveClass("sr-only");
 
-  const add = page.getByRole("button", { name: "Novo gasto" });
+  const add = page.getByRole("button", { name: "Novo lançamento por voz" });
   await expect(add).toBeEnabled();
   await expect(add).toHaveAttribute("data-capture-mode", "voice");
   await add.click();
 
   const voiceDialog = page.getByRole("dialog", { name: "Registro por voz" });
   await expect(voiceDialog).toBeVisible();
-  await expect(voiceDialog.getByRole("button", { name: "Gravar gasto" })).toBeFocused();
+  await expect(voiceDialog.getByRole("button", { name: "Gravar lançamento" })).toBeFocused();
   await expect(voiceDialog.locator(".voice-example")).toBeVisible();
   const manual = voiceDialog.getByRole("button", { name: "Preencher manualmente" });
   await expect(manual).toBeVisible();
@@ -1573,7 +1594,7 @@ test("o Início oculta o título visualmente, remove o card de voz e abre o grav
 
   const search = page.getByRole("searchbox", { name: "Buscar no histórico" });
   await search.fill("sem resultado");
-  await page.getByRole("button", { name: "Novo gasto" }).click();
+  await page.getByRole("button", { name: "Novo lançamento por voz" }).click();
   await page.getByRole("dialog", { name: "Registro por voz" })
     .getByRole("button", { name: "Preencher manualmente" }).click();
   await price.fill("18,00");
@@ -1599,7 +1620,7 @@ test("falha temporária no salvamento mantém campos e devolve o foco à tentati
   });
   await page.goto(url);
   await login(page, email);
-  await page.getByRole("button", { name: "Novo gasto" }).click();
+  await page.getByRole("button", { name: "Novo lançamento por voz" }).click();
   await page.getByRole("dialog", { name: "Registro por voz" })
     .getByRole("button", { name: "Preencher manualmente" }).click();
   const editor = page.getByRole("dialog", { name: "Novo gasto" });
@@ -1701,13 +1722,13 @@ test("editor exige categoria cadastrada, orienta quando vazio e trata rascunho d
   await page.goto(url);
   await login(page, email);
 
-  await page.getByRole("button", { name: "Novo gasto" }).click();
+  await page.getByRole("button", { name: "Novo lançamento por voz" }).click();
   await page.getByRole("dialog", { name: "Registro por voz" })
     .getByRole("button", { name: "Preencher manualmente" }).click();
   const editor = page.getByRole("dialog", { name: "Novo gasto" });
   const select = editor.getByLabel("Categoria", { exact: true });
   await expect(select).toBeDisabled();
-  await expect(editor.getByText("Cadastre uma categoria pessoal antes de registrar gastos.")).toBeVisible();
+  await expect(editor.getByText("Cadastre uma categoria pessoal antes de registrar lançamentos.")).toBeVisible();
   await editor.getByRole("button", { name: "Gerenciar categorias" }).click();
   await expect(editor).toHaveCount(0);
   await expect(page).toHaveURL(/#ajustes$/);
@@ -1721,7 +1742,7 @@ test("editor exige categoria cadastrada, orienta quando vazio e trata rascunho d
   await settings.getByRole("button", { name: "Adicionar categoria" }).click();
   await expect(settings.getByText("Lazer", { exact: true })).toBeVisible();
 
-  await page.getByRole("button", { name: "Novo gasto" }).click();
+  await page.getByRole("button", { name: "Novo lançamento por voz" }).click();
   await page.getByRole("dialog", { name: "Registro por voz" })
     .getByRole("button", { name: "Preencher manualmente" }).click();
   await expect(editor.getByRole("button", { name: "Gerenciar categorias" })).toHaveCount(0);
@@ -1740,8 +1761,8 @@ test("editor exige categoria cadastrada, orienta quando vazio e trata rascunho d
 
   let draftPayload = { description: "Café coado", amount: 1200, date: "2026-03-15", category: null };
   await page.route(url + "/api/drafts", (route) => route.fulfill({ json: draftPayload }));
-  await page.getByRole("button", { name: "Novo gasto" }).click();
-  await page.getByRole("button", { name: "Gravar gasto" }).click();
+  await page.getByRole("button", { name: "Novo lançamento por voz" }).click();
+  await page.getByRole("button", { name: "Gravar lançamento" }).click();
   const stop = page.getByRole("button", { name: "Parar e interpretar" });
   await expect(stop).toBeEnabled();
   await page.waitForTimeout(450);
@@ -1760,8 +1781,8 @@ test("editor exige categoria cadastrada, orienta quando vazio e trata rascunho d
   await expect(page.getByRole("heading", { name: "Café coado" })).toBeVisible();
 
   draftPayload = { description: "Livro técnico", amount: 5500, date: "2026-03-15", category: "Educação" };
-  await page.getByRole("button", { name: "Novo gasto" }).click();
-  await page.getByRole("button", { name: "Gravar gasto" }).click();
+  await page.getByRole("button", { name: "Novo lançamento por voz" }).click();
+  await page.getByRole("button", { name: "Gravar lançamento" }).click();
   await expect(stop).toBeEnabled();
   await page.waitForTimeout(450);
   await stop.click();
@@ -1796,8 +1817,8 @@ test("voz desativada abre direto o editor manual sem microfone nos pontos de ent
   await page.goto(url);
   await login(page, email);
 
-  const voiceDisabledText = "O registro por voz está desativado neste ambiente. Preencha o gasto manualmente.";
-  const add = page.getByRole("button", { name: "Novo gasto" });
+  const voiceDisabledText = "O registro por voz está desativado neste ambiente. Preencha o lançamento manualmente.";
+  const add = page.getByRole("button", { name: "Novo lançamento" });
   await expect(page.locator(".voice-card")).toHaveCount(0);
   await expect(add).toBeEnabled();
   await expect(add).toHaveAttribute("data-capture-mode", "manual");
@@ -1810,7 +1831,7 @@ test("voz desativada abre direto o editor manual sem microfone nos pontos de ent
   await expect(editor).toBeVisible();
   await expect(price).toBeFocused();
   await expect(editor.getByRole("button", { name: "Preencher manualmente" })).toHaveCount(0);
-  await expect(editor.getByRole("button", { name: "Gravar gasto" })).toHaveCount(0);
+  await expect(editor.getByRole("button", { name: "Gravar lançamento" })).toHaveCount(0);
   await expect(editor.getByRole("button", { name: "Registrar por voz" })).toHaveCount(0);
   await expect(editor.getByRole("status")).toHaveCount(0);
   await price.fill("12,50");
@@ -1826,7 +1847,7 @@ test("voz desativada abre direto o editor manual sem microfone nos pontos de ent
   for (const width of [320, 390, 1280]) {
     await page.setViewportSize({ width, height: 844 });
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
-    await expect(page.getByRole("button", { name: "Novo gasto" })).toHaveAttribute("data-capture-mode", "manual");
+    await expect(page.getByRole("button", { name: "Novo lançamento" })).toHaveAttribute("data-capture-mode", "manual");
   }
   await page.setViewportSize({ width: 390, height: 844 });
 
@@ -1845,7 +1866,7 @@ test("voz desativada abre direto o editor manual sem microfone nos pontos de ent
   const statusNotice = editor.getByRole("status");
   await expect(statusNotice).toHaveText(voiceDisabledText);
   await expect(price).toBeFocused();
-  await expect(editor.getByRole("button", { name: "Gravar gasto" })).toHaveCount(0);
+  await expect(editor.getByRole("button", { name: "Gravar lançamento" })).toHaveCount(0);
   await expect(editor.getByRole("button", { name: "Registrar por voz" })).toHaveCount(0);
   expect(await editor.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true);
   expect(await page.evaluate(() => window.captureStarts)).toBe(0);
@@ -1871,7 +1892,7 @@ test("reconexão após atalho offline redireciona para o editor manual quando a 
   await page.goto(url + "/?acao=gravar");
   const voiceDialog = page.getByRole("dialog", { name: "Registro por voz" });
   await expect(voiceDialog).toBeVisible();
-  await expect(voiceDialog.getByRole("button", { name: "Gravar gasto", exact: true })).toBeDisabled();
+  await expect(voiceDialog.getByRole("button", { name: "Gravar lançamento", exact: true })).toBeDisabled();
   expect(await page.evaluate(() => window.captureStarts)).toBe(0);
 
   const sessionCheck = page.waitForResponse((response) => response.url() === url + "/api/session");
@@ -1882,10 +1903,10 @@ test("reconexão após atalho offline redireciona para o editor manual quando a 
   await expect(manualEditor).toBeVisible();
   await expect(manualEditor.getByRole("button", { name: "Confirmar gasto" })).toBeEnabled();
   await expect(manualEditor.getByRole("status")).toHaveText(
-    "O registro por voz está desativado neste ambiente. Preencha o gasto manualmente.",
+    "O registro por voz está desativado neste ambiente. Preencha o lançamento manualmente.",
   );
   await expect(manualEditor.getByLabel("Valor (R$)", { exact: true })).toBeFocused();
-  await expect(manualEditor.getByRole("button", { name: "Gravar gasto" })).toHaveCount(0);
+  await expect(manualEditor.getByRole("button", { name: "Gravar lançamento" })).toHaveCount(0);
   await expect(manualEditor.getByRole("button", { name: "Registrar por voz" })).toHaveCount(0);
   expect(await page.evaluate(() => window.captureStarts)).toBe(0);
 
@@ -1920,7 +1941,7 @@ test("instalação da PWA no Android exibe o botão em Ajustes e na barra latera
 
   await expect(settingsInstall).toBeVisible();
   await expect(sidebarInstall).toBeHidden();
-  expect(await nav.locator("button:visible").count()).toBe(4);
+  expect(await nav.locator("button:visible").count()).toBe(5);
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
 
   await page.setViewportSize({ width: 1280, height: 844 });
@@ -2064,7 +2085,7 @@ test("convite válido envia resgate com CSRF e autentica automaticamente", async
     csrf: "fixture",
     body: { token: "tok123", email, password },
   });
-  await expect(page.getByRole("heading", { name: "Meus gastos" })).toHaveClass("sr-only");
+  await expect(page.getByRole("heading", { name: "Meu diário" })).toHaveClass("sr-only");
   expect(account).toBe(email);
 });
 
@@ -2095,7 +2116,7 @@ test("usuário autenticado que abre link de convite permanece no diário sem res
   });
 
   await page.goto(url + "/#convite=tok123");
-  await expect(page.getByRole("heading", { name: "Meus gastos" })).toHaveClass("sr-only");
+  await expect(page.getByRole("heading", { name: "Meu diário" })).toHaveClass("sr-only");
   await expect(saved).toBeVisible();
   await expect(page.getByRole("heading", { name: "Criar conta" })).toHaveCount(0);
   expect(await page.evaluate(() => location.hash)).toBe("");
@@ -2113,7 +2134,7 @@ test("parcelamento manual cria parcelas mensais, exibe badge e não estoura mobi
   await page.goto(url);
   await login(page, email);
 
-  await page.getByRole("button", { name: "Novo gasto" }).click();
+  await page.getByRole("button", { name: "Novo lançamento por voz" }).click();
   await page.getByRole("dialog").getByRole("button", { name: "Preencher manualmente" }).click();
   await page.getByLabel("Valor (R$)", { exact: true }).fill("300,00");
   await page.getByLabel("Data", { exact: true }).fill("2026-03-15");
@@ -2174,10 +2195,10 @@ test("rascunho de voz com parcelas preenche o formulário e cria o parcelamento"
 
   await page.goto(url);
   await login(page, email);
-  await page.getByRole("button", { name: "Novo gasto" }).click();
+  await page.getByRole("button", { name: "Novo lançamento por voz" }).click();
   await expect(page.getByRole("dialog", { name: "Registro por voz" })).toBeVisible();
-  await expect(page.getByRole("button", { name: "Gravar gasto" })).toBeFocused();
-  await page.getByRole("button", { name: "Gravar gasto" }).click();
+  await expect(page.getByRole("button", { name: "Gravar lançamento" })).toBeFocused();
+  await page.getByRole("button", { name: "Gravar lançamento" }).click();
   const stop = page.getByRole("button", { name: "Parar e interpretar" });
   await expect(stop).toBeEnabled();
   await page.waitForTimeout(450);
@@ -2271,7 +2292,7 @@ test("forma de pagamento controla parcelas, exige seleção e detecta na descri�
   await page.goto(url);
   await login(page, email);
 
-  await page.getByRole("button", { name: "Novo gasto" }).click();
+  await page.getByRole("button", { name: "Novo lançamento por voz" }).click();
   await page.getByRole("dialog").getByRole("button", { name: "Preencher manualmente" }).click();
   const editor = page.getByRole("dialog", { name: "Novo gasto" });
 
@@ -2300,7 +2321,7 @@ test("forma de pagamento controla parcelas, exige seleção e detecta na descri�
   await editor.getByRole("button", { name: "Fechar", exact: true }).click();
   await page.getByRole("button", { name: "Descartar e fechar" }).click();
 
-  await page.getByRole("button", { name: "Novo gasto" }).click();
+  await page.getByRole("button", { name: "Novo lançamento por voz" }).click();
   await page.getByRole("dialog").getByRole("button", { name: "Preencher manualmente" }).click();
   const desc = editor.getByLabel("Descrição", { exact: true });
   await desc.fill("Café no pix");
@@ -2399,8 +2420,8 @@ test("rascunhos de voz tratam Pix, Crédito, pagamento ausente e comparação", 
 
   await page.goto(url);
   await login(page, email);
-  await page.getByRole("button", { name: "Novo gasto" }).click();
-  await page.getByRole("button", { name: "Gravar gasto" }).click();
+  await page.getByRole("button", { name: "Novo lançamento por voz" }).click();
+  await page.getByRole("button", { name: "Gravar lançamento" }).click();
   const stop = page.getByRole("button", { name: "Parar e interpretar" });
   await expect(stop).toBeEnabled();
   await page.waitForTimeout(450);
@@ -2412,7 +2433,7 @@ test("rascunhos de voz tratam Pix, Crédito, pagamento ausente e comparação", 
   await review.getByRole("button", { name: "Confirmar gasto" }).click();
   await expect(page.getByRole("heading", { name: "Lanche rápido" })).toBeVisible();
 
-  await page.getByRole("button", { name: "Novo gasto" }).click();
+  await page.getByRole("button", { name: "Novo lançamento por voz" }).click();
   await page.getByRole("dialog").getByRole("button", { name: "Preencher manualmente" }).click();
   const manual = page.getByRole("dialog", { name: "Novo gasto" });
   await manual.getByLabel("Descrição", { exact: true }).fill("TV");
@@ -2420,7 +2441,7 @@ test("rascunhos de voz tratam Pix, Crédito, pagamento ausente e comparação", 
 
   draftPayload = { description: "TV nova", amount: 200000, date: "2026-03-15", category: "Casa", paymentMethod: null, installments: 4 };
   await manual.getByRole("button", { name: "Registrar por voz" }).click();
-  await page.getByRole("button", { name: "Gravar gasto" }).click();
+  await page.getByRole("button", { name: "Gravar lançamento" }).click();
   await expect(stop).toBeEnabled();
   await page.waitForTimeout(450);
   await stop.click();
@@ -2773,10 +2794,10 @@ test("navegação em 3 abas, selo Online oculto, Offline visível e FAB circular
   await expect(page.locator(".shell-status")).toHaveCount(0);
   await expect(page.getByText("Online", { exact: true })).toHaveCount(0);
 
-  const fab = nav.getByRole("button", { name: "Novo gasto" });
+  const fab = nav.getByRole("button", { name: "Novo lançamento por voz" });
   const fabBox = await fab.boundingBox();
-  expect(fabBox.width).toBeCloseTo(56, 0);
-  expect(fabBox.height).toBeCloseTo(56, 0);
+  expect(fabBox.width).toBeCloseTo(52, 0);
+  expect(fabBox.height).toBeCloseTo(52, 0);
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
 
   await page.goto(url + "/#analises");
@@ -2900,14 +2921,14 @@ test("Histórico filtra por múltiplos chips com Ver mais (+N), gaveta Filtros e
   await expect(drawerToggle).toHaveAttribute("aria-expanded", "true");
   await page.getByRole("group", { name: "Forma de pagamento" }).getByRole("button", { name: "Crédito" }).click();
   await expect(drawerToggle.locator(".filter-badge")).toHaveText("1");
-  await page.getByRole("group", { name: "Tipo de gasto" }).getByRole("button", { name: "Parcelado" }).click();
+  await page.getByRole("group", { name: "Parcelamento" }).getByRole("button", { name: "Parcelado" }).click();
   await expect(drawerToggle.locator(".filter-badge")).toHaveText("2");
   await expect(page.getByRole("heading", { name: "Fone Bluetooth" })).toBeVisible();
   await expect(page.getByRole("heading", { name: "Cinema" })).toHaveCount(0);
 
   await page.getByLabel("Valor mínimo (R$)").fill("500,00");
   await expect(drawerToggle.locator(".filter-badge")).toHaveText("3");
-  await expect(page.getByText("Nenhum gasto corresponde aos filtros aplicados.")).toBeVisible();
+  await expect(page.getByText("Nenhum lançamento corresponde aos filtros aplicados.")).toBeVisible();
 
   await page.locator(".dashboard-empty").getByRole("button", { name: "Limpar filtros" }).click();
   await expect(drawerToggle.locator(".filter-badge")).toHaveCount(0);
@@ -3123,9 +3144,9 @@ test("tocar em .voice-orb dentro de Gravar gasto inicia gravação e anima .voic
   await page.goto(url);
   await login(page, email);
 
-  await page.getByRole("button", { name: "Novo gasto" }).click();
+  await page.getByRole("button", { name: "Novo lançamento por voz" }).click();
   const voiceDialog = page.getByRole("dialog", { name: "Registro por voz" });
-  const trigger = voiceDialog.getByRole("button", { name: "Gravar gasto", exact: true });
+  const trigger = voiceDialog.getByRole("button", { name: "Gravar lançamento", exact: true });
   await expect(trigger).toHaveCount(1);
   const orb = trigger.locator(".voice-orb");
   await expect(orb).toBeVisible();
@@ -3162,8 +3183,8 @@ test("criação inline de categoria com 0 categorias preserva rascunho de voz e 
   await page.goto(url);
   await login(page, email);
 
-  await page.getByRole("button", { name: "Novo gasto" }).click();
-  await page.getByRole("button", { name: "Gravar gasto" }).click();
+  await page.getByRole("button", { name: "Novo lançamento por voz" }).click();
+  await page.getByRole("button", { name: "Gravar lançamento" }).click();
   const stop = page.getByRole("button", { name: "Parar e interpretar" });
   await expect(stop).toBeEnabled();
   await page.waitForTimeout(450);
@@ -3376,7 +3397,7 @@ test("higiene WAI-ARIA em Início, Histórico, Editor e Ajustes (sem aria-contro
   await page.getByRole("button", { name: "Ajustes" }).click();
   expect(await checkAriaHygiene()).toEqual({ orphanControls: [], invalidGroups: 0, labelledSpans: 0 });
 
-  await page.getByRole("button", { name: "Novo gasto" }).click();
+  await page.getByRole("button", { name: "Novo lançamento por voz" }).click();
   await page.getByRole("dialog").getByRole("button", { name: "Preencher manualmente" }).click();
   await page.getByRole("dialog").getByRole("button", { name: "Confirmar gasto" }).click();
   expect(await checkAriaHygiene()).toEqual({ orphanControls: [], invalidGroups: 0, labelledSpans: 0 });
@@ -3395,7 +3416,7 @@ test("ExpenseEditor limita chips rápidos a 4 com CategoryIcon e oferece presets
   await page.goto(url);
   await login(page, email);
 
-  await page.getByRole("button", { name: "Novo gasto" }).click();
+  await page.getByRole("button", { name: "Novo lançamento por voz" }).click();
   await page.getByRole("dialog").getByRole("button", { name: "Preencher manualmente" }).click();
   const editor = page.getByRole("dialog", { name: "Novo gasto" });
 
@@ -3476,7 +3497,7 @@ test("Login com erro usa role=alert, Gastos recentes mostra corte e Ajustes ofer
   await page.unroute(url + "/api/login");
 
   await login(page, email);
-  await expect(page.getByText("Mostrando 4 de 5 gastos")).toBeVisible();
+  await expect(page.getByText("Mostrando 4 de 5 lançamentos")).toBeVisible();
   await expect(page.locator(".expense-row .expense-chevron")).toHaveCount(4);
 
   await page.getByRole("button", { name: "Ajustes" }).click();
@@ -3487,4 +3508,235 @@ test("Login com erro usa role=alert, Gastos recentes mostra corte e Ajustes ofer
   await followSystem.click();
   await expect(followSystem).toHaveCount(0);
   expect(await page.evaluate(() => localStorage.getItem("budgeting-theme"))).toBeNull();
+});
+
+test("entradas, saldo, atalho manual, rascunho de voz, gráficos e evidências visuais", async ({ page, context }) => {
+  account = null;
+  voiceEnabled = true;
+  const email = "entradas-saldo@example.test";
+  profiles.set(
+    email,
+    new Map([
+      ["s1", { id: "s1", description: "Salário", amount: 500000, date: "2026-03-05", category: "Renda", kind: "income", paymentMethod: null }],
+      ["s2", { id: "s2", description: "Freelance", amount: 120000, date: "2026-03-12", category: "Renda", kind: "income", paymentMethod: "pix" }],
+      ["g1", { id: "g1", description: "Aluguel", amount: 220000, date: "2026-03-05", category: "Casa", paymentMethod: "pix" }],
+      ["g2", { id: "g2", description: "Mercado", amount: 65000, date: "2026-03-10", category: "Mercado", kind: "expense", paymentMethod: "debit" }],
+      ["g3", { id: "g3", description: "Almoço", amount: 8500, date: "2026-03-15", category: "Alimentação", kind: "expense", paymentMethod: "pix" }],
+      ["s3", { id: "s3", description: "Reembolso", amount: 4000, date: "2026-03-15", category: "Renda", kind: "income", paymentMethod: "pix" }],
+    ]),
+  );
+  accountCategories.set(email, new Set(["Renda", "Casa", "Mercado", "Alimentação"]));
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.emulateMedia({ colorScheme: "light" });
+  await page.clock.setFixedTime(new Date(2026, 2, 15, 12));
+  await page.goto(url);
+  await login(page, email);
+
+  // Hero: saldo positivo (6240 - 2935 = +3305)
+  const heroTitle = page.locator(".summary h2");
+  await expect(heroTitle).toHaveText("Saldo do mês");
+  const heroBalance = page.locator(".summary > strong");
+  await expect(heroBalance).toHaveAttribute("data-balance", "positive");
+  await expect(heroBalance).toContainText("3.305,00");
+  await expect(page.locator('.summary-flow-item[data-kind="income"]')).toContainText("6.240,00");
+  await expect(page.locator('.summary-flow-item[data-kind="expense"]')).toContainText("2.935,00");
+
+  // Zero inline styles (CSP) e barra inferior 390px sem overflow + alvos >= 44px
+  expect(await page.locator("[style]").count()).toBe(0);
+  const nav = page.getByRole("navigation", { name: "Navegação principal" });
+  const manualBtn = nav.getByRole("button", { name: "Novo lançamento manual" });
+  const voiceBtn = nav.getByRole("button", { name: "Novo lançamento por voz" });
+  const manualBox = await manualBtn.boundingBox();
+  const voiceBox = await voiceBtn.boundingBox();
+  expect(manualBox.width).toBeCloseTo(48, 0);
+  expect(manualBox.height).toBeCloseTo(48, 0);
+  expect(voiceBox.width).toBeCloseTo(52, 0);
+  expect(voiceBox.height).toBeCloseTo(52, 0);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
+  for (const el of await nav.locator("button:visible").all()) {
+    const box = await el.boundingBox();
+    expect(box.width).toBeGreaterThanOrEqual(44);
+    expect(box.height).toBeGreaterThanOrEqual(44);
+  }
+
+  // Screenshot 1: Início claro (habilitado via SAVE_SCREENSHOTS=<dir>)
+  const shotDir = process.env.SAVE_SCREENSHOTS;
+  if (shotDir) {
+    await page.waitForTimeout(350);
+    await page.screenshot({ path: join(shotDir, "inicio-saldo-claro.png"), fullPage: false, animations: "disabled" });
+  }
+
+  // Checar 360px também sem overflow
+  await page.setViewportSize({ width: 360, height: 800 });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(360);
+  await page.setViewportSize({ width: 390, height: 844 });
+
+  // Checar tema escuro + Screenshot 2: Início escuro
+  await page.getByRole("button", { name: "Ajustes" }).click();
+  await page.getByRole("button", { name: "Tema escuro" }).click();
+  await page.getByRole("button", { name: "Início" }).click();
+  await expect(heroBalance).toBeVisible();
+  if (shotDir) {
+    await page.waitForTimeout(350);
+    await page.screenshot({ path: join(shotDir, "inicio-saldo-escuro.png"), fullPage: false, animations: "disabled" });
+  }
+
+  // Voltar ao claro para demais screenshots
+  await page.getByRole("button", { name: "Ajustes" }).click();
+  await page.getByRole("button", { name: "Tema escuro" }).click();
+  await page.getByRole("button", { name: "Início" }).click();
+
+  // Desktop (>= 1024px): Novo por voz + Novo manual
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await expect(nav.locator(".shell-new.shell-new-desktop")).toHaveText("Novo por voz");
+  await expect(nav.locator(".shell-new-manual.shell-new-desktop")).toHaveText("Novo manual");
+  await expect(nav.locator(".shell-new.shell-new-desktop")).toBeVisible();
+  await expect(nav.locator(".shell-new-manual.shell-new-desktop")).toBeVisible();
+  await page.setViewportSize({ width: 390, height: 844 });
+
+  // Breakdown alternador Gastos / Entradas
+  const breakdown = page.locator(".breakdown");
+  const kindToggle = breakdown.getByRole("group", { name: "Tipo no gráfico por categoria" });
+  await kindToggle.getByRole("button", { name: "Entradas" }).click();
+  await expect(breakdown.locator(".legend-category", { hasText: "Renda" })).toBeVisible();
+  await expect(breakdown.locator(".legend-category", { hasText: "Casa" })).toHaveCount(0);
+
+  // Botão manual abre direto o editor manual (sem passar por voz)
+  await manualBtn.click();
+  const manualEditor = page.getByRole("dialog", { name: "Novo gasto" });
+  await expect(manualEditor).toBeVisible();
+  await expect(manualEditor.getByRole("button", { name: "Gravar lançamento" })).toHaveCount(0);
+
+  // Alternar para Entrada: sem forma de pagamento obrigatória, sem campo de parcelas
+  await manualEditor.getByRole("group", { name: "Tipo" }).getByRole("button", { name: "Entrada" }).click();
+  const incomeEditor = page.getByRole("dialog", { name: "Nova entrada" });
+  await expect(incomeEditor.getByText("Forma de recebimento (opcional)")).toBeVisible();
+  await expect(incomeEditor.getByLabel("Parcelas")).toHaveCount(0);
+  await incomeEditor.getByLabel("Valor (R$)", { exact: true }).fill("350,00");
+  await incomeEditor.getByLabel("Descrição").fill("Dividendos mensais");
+  await incomeEditor.getByLabel("Categoria", { exact: true }).selectOption("Renda");
+  // Screenshot 3: Editor em modo Entrada
+  if (shotDir) {
+    await page.waitForTimeout(350);
+    await page.screenshot({ path: join(shotDir, "editor-entrada.png"), fullPage: false, animations: "disabled" });
+  }
+  const styledInEditor = await page.locator("[style]").evaluateAll((els) =>
+    els
+      .filter((el) => (el.getAttribute("style") ?? "").trim().length > 0)
+      .map((el) => `${el.tagName}.${el.className}:${el.getAttribute("style")}`),
+  );
+  expect(styledInEditor.filter((entry) => !entry.startsWith("DIALOG.expense-editor:"))).toEqual([]);
+  await incomeEditor.getByRole("button", { name: "Confirmar entrada" }).click();
+  await expect(incomeEditor).toHaveCount(0);
+  await expect(page.getByText("Entrada confirmada.")).toBeVisible();
+
+  // Botão voz abre direto gravação e rascunho income pré-seleciona Entrada sem exigir pagamento
+  await spyMicrophone(page, context);
+  await page.route(url + "/api/drafts", (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({
+        kind: "income",
+        description: "Bônus projeto",
+        amount: 20000,
+        date: "2026-03-15",
+        category: "Renda",
+        paymentMethod: null,
+        installments: 3,
+      }),
+    }),
+  );
+  await voiceBtn.click();
+  const voiceDialog = page.getByRole("dialog", { name: "Registro por voz" });
+  await expect(voiceDialog).toBeVisible();
+  await voiceDialog.getByRole("button", { name: "Gravar lançamento" }).click();
+  await expect(voiceDialog.getByRole("button", { name: "Parar e interpretar" })).toBeVisible();
+  await voiceDialog.getByRole("button", { name: "Parar e interpretar" }).click();
+  const reviewDialog = page.getByRole("dialog", { name: "Revisar rascunho" });
+  await expect(reviewDialog.getByRole("group", { name: "Tipo" }).getByRole("button", { name: "Entrada" })).toHaveAttribute("aria-pressed", "true");
+  await expect(reviewDialog.getByLabel("Parcelas")).toHaveCount(0);
+  await reviewDialog.getByRole("button", { name: "Confirmar entrada" }).click();
+  await expect(reviewDialog).toHaveCount(0);
+  await page.unroute(url + "/api/drafts");
+
+  // Histórico: filtro Todos / Gastos / Entradas + Evolução com 2 linhas (Gastos contínuo, Entradas tracejado)
+  await page.getByRole("button", { name: "Histórico", exact: true }).click();
+  const historyKind = page.getByRole("group", { name: "Tipo de lançamento" });
+  await expect(historyKind.getByRole("button", { name: "Todos" })).toHaveAttribute("aria-pressed", "true");
+  await expect(page.locator(".evolution-line")).toHaveCount(2);
+  await expect(page.locator(".evolution-legend")).toBeVisible();
+  await expect(page.locator('.evolution-series[data-tone="0"] .evolution-line')).toHaveAttribute("stroke-dasharray", "6 4");
+  expect(await page.locator("[style]").count()).toBe(0);
+
+  // Screenshot 4: Histórico com filtro Todos/Gastos/Entradas e 2 linhas na Evolução
+  if (shotDir) {
+    await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
+    await page.waitForTimeout(350);
+    await page.screenshot({ path: join(shotDir, "historico-filtro-evolucao.png"), fullPage: true, animations: "disabled" });
+    await page.evaluate(() => window.scrollTo(0, 0));
+  }
+
+  // Renomeação do filtro avançado Tipo -> Parcelamento
+  await page.getByRole("button", { name: "Filtros", exact: true }).click();
+  await expect(page.getByRole("group", { name: "Parcelamento" })).toBeVisible();
+  await expect(page.getByRole("group", { name: "Tipo de gasto" })).toHaveCount(0);
+
+  // Filtrar Entradas no Histórico e excluir entrada com texto diferenciado
+  await historyKind.getByRole("button", { name: "Entradas" }).click();
+  await expect(page.locator(".evolution-line")).toHaveCount(1);
+  await expect(page.getByRole("heading", { name: "Aluguel" })).toHaveCount(0);
+  const bonusRow = page.getByRole("listitem").filter({ has: page.getByRole("heading", { name: "Bônus projeto" }) });
+  await expect(bonusRow).toContainText("Entrada");
+  await expect(bonusRow).toContainText("+");
+  await bonusRow.getByRole("button", { name: "Bônus projeto" }).click();
+  await bonusRow.getByRole("button", { name: "Editar" }).click();
+  const editIncome = page.getByRole("dialog", { name: "Editar entrada" });
+  await editIncome.getByRole("button", { name: "Pix" }).click();
+  await editIncome.getByRole("button", { name: "Salvar alterações" }).click();
+  await expect(bonusRow).toContainText("Pix");
+  await bonusRow.getByRole("button", { name: "Excluir" }).click();
+  await expect(bonusRow.getByText("Excluir esta entrada?")).toBeVisible();
+  await bonusRow.getByRole("button", { name: "Sim, excluir" }).click();
+  await expect(page.getByText("Entrada excluída.")).toBeVisible();
+
+  // Verificar saldo zero e negativo no Hero
+  await page.getByRole("button", { name: "Início" }).click();
+  await page.getByRole("button", { name: "Mês anterior" }).click();
+  await expect(heroBalance).toHaveAttribute("data-balance", "neutral");
+  await expect(heroBalance).toContainText("0,00");
+
+  // Adicionar gasto maior que entradas para testar saldo negativo
+  await page.getByRole("button", { name: "Próximo mês" }).click();
+  await manualBtn.click();
+  const negEditor = page.getByRole("dialog", { name: "Novo gasto" });
+  await negEditor.getByLabel("Valor (R$)", { exact: true }).fill("10.000,00");
+  await negEditor.getByLabel("Descrição").fill("Viagem cara");
+  await negEditor.getByRole("button", { name: "Pix" }).click();
+  await negEditor.getByLabel("Categoria", { exact: true }).selectOption("Casa");
+  await negEditor.getByRole("button", { name: "Confirmar gasto" }).click();
+  await expect(heroBalance).toHaveAttribute("data-balance", "negative");
+  await expect(heroBalance).toContainText("-");
+});
+
+test("voz desativada exibe apenas 1 botão manual circular de 56px no mobile", async ({ page }) => {
+  account = null;
+  voiceEnabled = false;
+  const email = "solo-manual@example.test";
+  accountCategories.set(email, new Set(["Casa"]));
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.clock.setFixedTime(new Date(2026, 2, 15, 12));
+  await page.goto(url);
+  await login(page, email);
+
+  const nav = page.getByRole("navigation", { name: "Navegação principal" });
+  const soloBtn = nav.getByRole("button", { name: "Novo lançamento", exact: true });
+  await expect(soloBtn).toBeVisible();
+  await expect(nav.getByRole("button", { name: "Novo lançamento por voz" })).toHaveCount(0);
+  await expect(nav.getByRole("button", { name: "Novo lançamento manual" })).toHaveCount(0);
+  const box = await soloBtn.boundingBox();
+  expect(box.width).toBeCloseTo(56, 0);
+  expect(box.height).toBeCloseTo(56, 0);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
 });

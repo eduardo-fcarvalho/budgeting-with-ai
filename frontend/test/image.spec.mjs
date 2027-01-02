@@ -19,7 +19,7 @@ async function createCategory(page, category) {
 }
 
 async function confirmExpense(page, description, category) {
-  await page.getByRole("button", { name: "Novo gasto" }).click();
+  await page.getByRole("button", { name: "Novo lançamento", exact: true }).click();
   const editor = page.getByRole("dialog", { name: "Novo gasto" });
   await expect(editor.getByLabel("Valor (R$)", { exact: true })).toBeFocused();
   await editor.getByLabel("Valor (R$)", { exact: true }).fill("23,45");
@@ -60,7 +60,8 @@ test("imagem do piloto persiste gastos e separa as contas no mesmo navegador", a
   await context.setOffline(true);
   await page.reload();
   await expect(saved).toBeVisible();
-  await expect(page.getByRole("button", { name: "Novo gasto" })).toBeDisabled();
+  await expect(page.getByRole("button", { name: "Novo lançamento manual" })).toBeDisabled();
+  await expect(page.getByRole("button", { name: "Novo lançamento por voz" })).toBeDisabled();
   await page.getByRole("button", { name: "Ajustes" }).click();
   await page.getByRole("button", { name: "Sair", exact: true }).click();
   await page.getByRole("button", { name: "Sim, sair" }).click();
@@ -73,7 +74,7 @@ test("imagem do piloto persiste gastos e separa as contas no mesmo navegador", a
   expect((await logout).status()).toBe(204);
   await page.goto(url);
   await login(page, "b");
-  await expect(page.getByText("Nenhum gasto em", { exact: false })).toBeVisible();
+  await expect(page.getByText("Nenhum lançamento em", { exact: false })).toBeVisible();
   await expect(saved).toHaveCount(0);
   await createCategory(page, "Leitura de teste");
   await page.getByRole("button", { name: "Início" }).click();

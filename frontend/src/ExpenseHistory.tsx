@@ -4,10 +4,12 @@ import { CategoryDot } from "./Breakdown";
 import { CategoryIcon, resolveCategoryIcon } from "./categoryIcons";
 import {
   categoryTone,
+  entryKind,
   localDate,
   money,
   normalizeSearch,
   paymentMethodLabel,
+  signedMoney,
   type Expense,
 } from "./domain";
 import { Icon } from "./Icon";
@@ -125,14 +127,20 @@ export function ExpenseHistory({
     });
   }
 
-  async function remove(id: string, isInstallment = false) {
+  async function remove(id: string, options: { isInstallment?: boolean; isIncome?: boolean } = {}) {
     setDeleteError("");
     try {
       await onDelete(id);
       deleteTrigger.current = null;
       setDeleting(null);
       setExpandedId(null);
-      setDeletedMessage(isInstallment ? "Parcela excluída." : "Gasto excluído.");
+      setDeletedMessage(
+        options.isIncome
+          ? "Entrada excluída."
+          : options.isInstallment
+            ? "Parcela excluída."
+            : "Gasto excluído.",
+      );
       heading.current?.focus();
     } catch (error) {
       setDeleteError(message(error));
@@ -157,14 +165,14 @@ export function ExpenseHistory({
   return (
     <section className="history" aria-labelledby={title}>
       <div className="dashboard-card-heading">
-        <h2 id={title} ref={heading} tabIndex={-1}>{recent ? "Gastos recentes" : "Histórico de gastos"}</h2>
+        <h2 id={title} ref={heading} tabIndex={-1}>{recent ? "Lançamentos recentes" : "Histórico de lançamentos"}</h2>
         {recent && onHistory ? (
           <button type="button" className="text history-link" onClick={onHistory}>
             Ver histórico <Icon name="arrowRight" />
           </button>
         ) : (
           <span className="history-count" role="status">
-            {ready ? `${matchingRows.length} ${matchingRows.length === 1 ? "gasto" : "gastos"}` : "—"}
+            {ready ? `${matchingRows.length} ${matchingRows.length === 1 ? "lançamento" : "lançamentos"}` : "—"}
           </span>
         )}
       </div>
@@ -194,14 +202,14 @@ export function ExpenseHistory({
           <span className="dashboard-mark" aria-hidden="true"><Icon name="receipt" /></span>
           <p>
             {!ready
-              ? busy ? "Consultando gastos…" : "Nenhuma cópia do histórico disponível."
+              ? busy ? "Consultando lançamentos…" : "Nenhuma cópia do histórico disponível."
               : query
-                ? "Nenhum gasto corresponde à busca."
+                ? "Nenhum lançamento corresponde à busca."
                 : hasFilters
-                  ? "Nenhum gasto corresponde aos filtros aplicados."
+                  ? "Nenhum lançamento corresponde aos filtros aplicados."
                   : category
-                    ? "Nenhum gasto nesta categoria no período."
-                    : `Nenhum gasto em ${periodLabel ?? "seu histórico neste período"}.`}
+                    ? "Nenhum lançamento nesta categoria no período."
+                    : `Nenhum lançamento em ${periodLabel ?? "seu histórico neste período"}.`}
           </p>
           {ready && hasAnyFilter && (
             <button
@@ -220,15 +228,40 @@ export function ExpenseHistory({
       ) : (
         <div className="expense-groups">
           {Array.from(groups, ([date, expenses]) => {
-            const dayTotal = expenses.reduce((sum, item) => sum + item.amount, 0);
+            let dayIncome = 0;
+            let dayExpense = 0;
+            for (const item of expenses) {
+              if (entryKind(item) === "income") dayIncome += item.amount;
+              else dayExpense += item.amount;
+            }
+            const isIncomeOnly = dayIncome > 0 && dayExpense === 0;
+            const isMixedDay = dayIncome > 0 && dayExpense > 0;
+            const dayNet = dayIncome - dayExpense;
+            const dayTotalLabel = isIncomeOnly
+              ? signedMoney(dayIncome, true)
+              : isMixedDay
+                ? signedMoney(dayNet, true)
+                : money(dayExpense);
+            const dayTotalTone = isIncomeOnly
+              ? "income"
+              : isMixedDay
+                ? dayNet > 0
+                  ? "income"
+                  : dayNet < 0
+                    ? "negative"
+                    : "neutral"
+                : undefined;
             return (
               <div className="expense-day" key={date}>
                 <div className="expense-day-header">
                   <h3><time dateTime={date}>{formatDayHeader(date)}</time></h3>
-                  <span className="expense-day-total">{money(dayTotal)}</span>
+                  <span className="expense-day-total" data-kind={dayTotalTone}>
+                    {dayTotalLabel}
+                  </span>
                 </div>
                 <ul className="expense-list">
                   {expenses.map((row) => {
+                    const isIncome = entryKind(row) === "income";
                     const isExpanded = expandedId === row.id;
                     const drawerId = `${title}-drawer-${row.id}`;
                     const groupCount = row.installmentGroup
@@ -242,6 +275,7 @@ export function ExpenseHistory({
                         key={row.id}
                         className="expense-item"
                         data-expanded={isExpanded ? "true" : undefined}
+                        data-kind={isIncome ? "income" : "expense"}
                       >
                         <div className="expense-row">
                           <span
@@ -265,6 +299,12 @@ export function ExpenseHistory({
                             </h4>
                             <div className="expense-meta">
                               <span>{row.category}</span>
+                              {isIncome && (
+                                <>
+                                  <span className="expense-meta-sep" aria-hidden="true">·</span>
+                                  <span className="expense-kind-badge">Entrada</span>
+                                </>
+                              )}
                               {row.paymentMethod ? (
                                 <>
                                   <span className="expense-meta-sep" aria-hidden="true">·</span>
@@ -288,7 +328,12 @@ export function ExpenseHistory({
                               ) : null}
                             </div>
                           </div>
-                          <strong className="expense-amount">{money(row.amount)}</strong>
+                          <strong
+                            className="expense-amount"
+                            data-kind={isIncome ? "income" : "expense"}
+                          >
+                            {isIncome ? signedMoney(row.amount, true) : money(row.amount)}
+                          </strong>
                           <Icon name="chevronDown" size={16} className="expense-chevron" />
                         </div>
                         {isExpanded && (
@@ -299,7 +344,9 @@ export function ExpenseHistory({
                                   <span>
                                     {canDeleteGroup
                                       ? "Excluir esta parcela ou todo o parcelamento?"
-                                      : "Excluir este gasto?"}
+                                      : isIncome
+                                        ? "Excluir esta entrada?"
+                                        : "Excluir este gasto?"}
                                   </span>
                                   {canDeleteGroup ? (
                                     <>
@@ -307,7 +354,7 @@ export function ExpenseHistory({
                                         type="button"
                                         className="danger"
                                         disabled={busy}
-                                        onClick={() => void remove(row.id, true)}
+                                        onClick={() => void remove(row.id, { isInstallment: true })}
                                       >Excluir só esta</button>
                                       <button
                                         type="button"
@@ -321,7 +368,7 @@ export function ExpenseHistory({
                                       type="button"
                                       className="danger danger-solid"
                                       disabled={busy}
-                                      onClick={() => void remove(row.id)}
+                                      onClick={() => void remove(row.id, { isIncome })}
                                     >Sim, excluir</button>
                                   )}
                                   <button
@@ -387,7 +434,7 @@ export function ExpenseHistory({
           })}
           {recent && matchingRows.length > 4 && (
             <p className="history-recent-note">
-              {`Mostrando 4 de ${matchingRows.length} gastos`}
+              {`Mostrando 4 de ${matchingRows.length} lançamentos`}
             </p>
           )}
         </div>

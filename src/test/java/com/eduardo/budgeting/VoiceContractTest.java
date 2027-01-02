@@ -38,7 +38,7 @@ class VoiceContractTest {
     private static final Duration SESSION_WINDOW = Duration.ofMinutes(10);
     private static HttpServer server;
     private static final List<RecordedRequest> requests = new CopyOnWriteArrayList<>();
-    private static final String DEFAULT_DRAFT_JSON = "{\"amount\":4290,\"category\":\"Restaurantes\",\"date\":\"2026-11-22\",\"description\":\"Almoço\",\"paymentMethod\":null,\"installments\":null}";
+    private static final String DEFAULT_DRAFT_JSON = "{\"kind\":\"expense\",\"amount\":4290,\"category\":\"Restaurantes\",\"date\":\"2026-11-22\",\"description\":\"Almoço\",\"paymentMethod\":null,\"installments\":null}";
     private static final String DEFAULT_ICON_JSON = "{\"icon\":\"utensils\"}";
     private static final ObjectMapper PROVIDER_JSON = new ObjectMapper();
     private static final AtomicBoolean failExtraction = new AtomicBoolean();
@@ -149,17 +149,21 @@ class VoiceContractTest {
         assertThat(extractReq.body()).contains("42,90");
         String extractPrompt = extractJson.at("/systemInstruction/parts/0/text").asString();
         assertThat(extractPrompt)
-                .contains("título curto e natural do gasto em português (até 240 caracteres)")
-                .contains("Não inclua valor, moeda, data, forma de pagamento, número de parcelas nem verbos como \"gastei\", \"paguei\" ou \"comprei\"")
+                .contains("lançamento financeiro (gasto ou entrada)")
+                .contains("título curto e natural do lançamento em português (até 240 caracteres)")
+                .contains("Não inclua valor, moeda, data, forma de pagamento, número de parcelas nem verbos como \"gastei\", \"paguei\", \"comprei\", \"recebi\", \"ganhei\" ou \"entrou\"")
                 .contains("paymentMethod")
                 .contains("installments")
+                .contains("Use sempre null para entradas (income)")
                 .contains("Em compras parceladas, informe sempre o valor total da compra")
                 .contains("\"description\":\"Tênis\",\"amount\":30000")
                 .contains("\"paymentMethod\":\"credit\",\"installments\":3")
+                .contains("Recebi 2500 de salário no Pix")
+                .contains("Entrou 450 reais de freelance")
                 .doesNotContain("(crédito)")
                 .doesNotContain("(Pix)")
-                .contains("escolha somente uma categoria da lista Categorias pessoais, associando o gasto por significado")
-                .contains("Se nenhuma categoria da lista tiver relação com o gasto ou a lista estiver vazia, use null em category.")
+                .contains("escolha somente uma categoria da lista Categorias pessoais, associando o lançamento por significado")
+                .contains("Se nenhuma categoria da lista tiver relação com o lançamento ou a lista estiver vazia, use null em category.")
                 .contains("Data de referência: 2026-11-23 (segunda-feira).")
                 .doesNotContain("proponha uma nova");
         assertThat(extractJson.at("/generationConfig/temperature").asDouble()).isCloseTo(0.1, within(1e-6));
@@ -168,6 +172,9 @@ class VoiceContractTest {
         assertThat(extractJson.at("/generationConfig/thinkingConfig/thinkingLevel").asString()).isEqualTo("MINIMAL");
         assertThat(extractJson.at("/generationConfig/thinkingConfig/thinkingBudget").isMissingNode()).isTrue();
         var extractSchema = extractJson.at("/generationConfig/responseJsonSchema/properties");
+        assertThat(extractSchema.has("kind")).isTrue();
+        assertThat(extractSchema.get("kind").get("nullable").asBoolean()).isTrue();
+        assertThat(extractSchema.get("kind").get("enum")).hasSize(2);
         assertThat(extractSchema.has("description")).isTrue();
         assertThat(extractSchema.has("amount")).isTrue();
         assertThat(extractSchema.has("date")).isTrue();
@@ -190,6 +197,9 @@ class VoiceContractTest {
         assertThat(directJson.at("/generationConfig/thinkingConfig/thinkingLevel").asString()).isEqualTo("MINIMAL");
         assertThat(directJson.at("/generationConfig/thinkingConfig/thinkingBudget").isMissingNode()).isTrue();
         var directSchema = directJson.at("/generationConfig/responseJsonSchema/properties");
+        assertThat(directSchema.has("kind")).isTrue();
+        assertThat(directSchema.get("kind").get("nullable").asBoolean()).isTrue();
+        assertThat(directSchema.get("kind").get("enum")).hasSize(2);
         assertThat(directSchema.has("description")).isTrue();
         assertThat(directSchema.has("amount")).isTrue();
         assertThat(directSchema.has("date")).isTrue();
@@ -392,6 +402,40 @@ class VoiceContractTest {
         assertThat(Voice.cleanPaymentMethod("boleto")).isNull();
         assertThat(Voice.cleanPaymentMethod("")).isNull();
         assertThat(Voice.cleanPaymentMethod(null)).isNull();
+    }
+
+    @Test void cleanKindNormalizesEnglishAndPortugueseVariants() {
+        assertThat(Voice.cleanKind("income")).isEqualTo(EntryKind.income);
+        assertThat(Voice.cleanKind("  INCOME ")).isEqualTo(EntryKind.income);
+        assertThat(Voice.cleanKind("entrada")).isEqualTo(EntryKind.income);
+        assertThat(Voice.cleanKind("Receita")).isEqualTo(EntryKind.income);
+        assertThat(Voice.cleanKind("expense")).isEqualTo(EntryKind.expense);
+        assertThat(Voice.cleanKind("gasto")).isEqualTo(EntryKind.expense);
+        assertThat(Voice.cleanKind("Despesa")).isEqualTo(EntryKind.expense);
+        assertThat(Voice.cleanKind("saída")).isEqualTo(EntryKind.expense);
+        assertThat(Voice.cleanKind("desconhecido")).isEqualTo(EntryKind.expense);
+        assertThat(Voice.cleanKind(null)).isEqualTo(EntryKind.expense);
+    }
+
+    @Test void draftReturnsIncomeKindClearsInstallmentsAndDoesNotInferCredit() throws Exception {
+        extractionPayload.set("{\"kind\":\"income\",\"amount\":250000,\"category\":\"Salário\",\"date\":\"2026-11-23\",\"description\":\"Salário\",\"paymentMethod\":null,\"installments\":3}");
+        var income = voice.interpret(wav(), LocalDate.of(2026, 11, 23), List.of("Salário"), Voice.Path.direct);
+        assertThat(income.draft().kind()).isEqualTo(EntryKind.income);
+        assertThat(income.draft().description()).isEqualTo("Salário");
+        assertThat(income.draft().amount()).isEqualTo(250000L);
+        assertThat(income.draft().paymentMethod()).isNull();
+        assertThat(income.draft().installments()).isNull();
+
+        extractionPayload.set("{\"kind\":\"entrada\",\"amount\":45000,\"category\":null,\"date\":\"2026-11-23\",\"description\":\"Freelance\",\"paymentMethod\":\"pix\",\"installments\":2}");
+        var browser = login();
+        var endpointRes = draft(browser, wav());
+        assertThat(endpointRes.statusCode()).isEqualTo(200);
+        var node = json.readTree(endpointRes.body());
+        assertThat(node.get("kind").asString()).isEqualTo("income");
+        assertThat(node.get("description").asString()).isEqualTo("Freelance");
+        assertThat(node.get("amount").asLong()).isEqualTo(45000L);
+        assertThat(node.get("paymentMethod").asString()).isEqualTo("pix");
+        assertThat(node.get("installments").isNull()).isTrue();
     }
 
     @Test void draftClearsInstallmentsForNonCreditInfersCreditAndSurvivesUnknownPaymentMethod() {

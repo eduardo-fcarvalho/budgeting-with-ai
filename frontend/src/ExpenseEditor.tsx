@@ -4,12 +4,14 @@ import { CategoryIcon, resolveCategoryIcon } from "./categoryIcons";
 import {
   cents,
   detectPaymentMethod,
+  entryKind,
   localDate,
   money,
   paymentMethodLabel,
   paymentMethods,
   splitInstallments,
   type Draft,
+  type EntryKind,
   type Expense,
   type PaymentMethod,
 } from "./domain";
@@ -20,8 +22,9 @@ import "./editor.css";
 
 type Mode = "manual" | "voice";
 export const voiceDisabledNotice =
-  "O registro por voz está desativado neste ambiente. Preencha o gasto manualmente.";
+  "O registro por voz está desativado neste ambiente. Preencha o lançamento manualmente.";
 type EditorFields = {
+  kind: EntryKind;
   description: string;
   price: string;
   date: string;
@@ -29,6 +32,10 @@ type EditorFields = {
   paymentMethod: PaymentMethod | "";
   installments: string;
 };
+
+function kindLabel(value: EntryKind): string {
+  return value === "income" ? "Entrada" : "Gasto";
+}
 
 const monthFormat = new Intl.DateTimeFormat("pt-BR", { month: "short" });
 
@@ -85,11 +92,16 @@ function matchCategory(raw: string | null | undefined, categories: string[]) {
   return categories.find((name) => name.toLocaleLowerCase("pt-BR") === lower) ?? "";
 }
 
-function resolveDraftPaymentMethod(draft: Draft): PaymentMethod | "" {
+function resolveDraftKind(draft: Draft): EntryKind {
+  return draft.kind === "income" ? "income" : "expense";
+}
+
+function resolveDraftPaymentMethod(draft: Draft, kind: EntryKind): PaymentMethod | "" {
   if (draft.paymentMethod && paymentMethods.some((entry) => entry.value === draft.paymentMethod)) {
     return draft.paymentMethod;
   }
   if (
+    kind === "expense" &&
     draft.installments != null &&
     Number.isInteger(draft.installments) &&
     draft.installments >= 2
@@ -126,14 +138,16 @@ export function ExpenseEditor({
   diary: ReturnType<typeof useDiary>;
   expense: Expense | null;
   mode: Mode;
-  done: (savedDate?: string, savedInstallments?: number) => void;
+  done: (savedDate?: string, savedInstallments?: number, savedKind?: EntryKind) => void;
   onManageCategories?: () => void;
 }) {
   const voiceDisabled = diary.voice === false;
   const paymentMethodLocked = Boolean(expense?.installmentGroup);
+  const initialKind: EntryKind = paymentMethodLocked ? "expense" : entryKind(expense ?? {});
   const [id] = useState(() => expense?.id || crypto.randomUUID());
   const [view, setView] = useState<Mode>(() => (mode === "voice" && voiceDisabled ? "manual" : mode));
   const [fromVoice] = useState(() => mode === "voice");
+  const [kind, setKind] = useState<EntryKind>(initialKind);
   const [initialDate] = useState(() => expense?.date || localDate());
   const [description, setDescription] = useState(expense?.description || "");
   const [price, setPrice] = useState(inputPrice(expense?.amount));
@@ -163,11 +177,13 @@ export function ExpenseEditor({
   const summary = useRef<HTMLDivElement>(null);
   const saveButton = useRef<HTMLButtonElement>(null);
   const saveError = useRef<HTMLParagraphElement>(null);
+  const isIncome = kind === "income";
   const amount = cents(price);
   const installmentCount = parseInstallments(installments);
-  const showInstallmentsField = paymentMethod === "credit" && !paymentMethodLocked;
+  const showInstallmentsField = kind === "expense" && paymentMethod === "credit" && !paymentMethodLocked;
   const cleanCategory = category.trim();
   const original = appliedDraft ?? {
+    kind: initialKind,
     description: expense?.description ?? "",
     price: inputPrice(expense?.amount),
     date: initialDate,
@@ -176,12 +192,14 @@ export function ExpenseEditor({
     installments: "1",
   };
   const changed =
+    kind !== original.kind ||
     description.trim() !== original.description.trim() ||
     (amount === null ? price.trim() !== original.price : amount !== cents(original.price)) ||
     date !== original.date ||
     cleanCategory !== original.category.trim() ||
     paymentMethod !== original.paymentMethod ||
     ((!expense || !expense.installmentGroup) &&
+      kind === "expense" &&
       paymentMethod === "credit" &&
       installments.trim() !== original.installments.trim());
   const draftReady = appliedDraft !== null;
@@ -192,16 +210,22 @@ export function ExpenseEditor({
   const showInstallmentsComparison = Boolean(
     !paymentMethodLocked &&
       draftToReview &&
-      ((paymentMethod === "credit" && installmentCount !== null && installmentCount >= 2) ||
-        (draftToReview.paymentMethod === "credit" &&
+      ((kind === "expense" && paymentMethod === "credit" && installmentCount !== null && installmentCount >= 2) ||
+        (draftToReview.kind === "expense" &&
+          draftToReview.paymentMethod === "credit" &&
           proposedInstallmentCount !== null &&
           proposedInstallmentCount >= 2)),
   );
   const comparison = draftToReview && [
+    ["Tipo", kindLabel(kind), kindLabel(draftToReview.kind)],
     ["Valor", displayPrice(price), displayPrice(draftToReview.price)],
     ["Data", date.split("-").reverse().join("/"), draftToReview.date.split("-").reverse().join("/")],
     ["Descrição", description.trim(), draftToReview.description.trim()],
-    ["Forma de pagamento", paymentMethodLabel(paymentMethod), paymentMethodLabel(draftToReview.paymentMethod)],
+    [
+      kind === "income" || draftToReview.kind === "income" ? "Pagamento / recebimento" : "Forma de pagamento",
+      paymentMethodLabel(paymentMethod),
+      paymentMethodLabel(draftToReview.paymentMethod),
+    ],
     ["Categoria", cleanCategory, draftToReview.category.trim()],
     ...(showInstallmentsComparison
       ? [["Parcelas", installmentLabel(installments), installmentLabel(draftToReview.installments)]]
@@ -212,13 +236,13 @@ export function ExpenseEditor({
   const quickCategories = selectedCategory
     ? [selectedCategory, ...categories.filter((name) => name !== selectedCategory)].slice(0, 4)
     : categories.slice(0, 4);
-  const missingDraftPayment = draftReady && !paymentMethod;
+  const missingDraftPayment = draftReady && kind === "expense" && !paymentMethod;
   const missingDraftCategory = draftReady && categories.length > 0 && !selectedCategory;
   const fields = {
     price: amount ? "" : "Informe um valor positivo com até duas casas decimais, como 1.234,56.",
-    date: date ? "" : "Selecione a data do gasto.",
+    date: date ? "" : isIncome ? "Selecione a data da entrada." : "Selecione a data do gasto.",
     description: description.trim() ? "" : "Informe uma descrição.",
-    "payment-method": paymentMethod ? "" : "Selecione a forma de pagamento.",
+    "payment-method": isIncome || paymentMethod ? "" : "Selecione a forma de pagamento.",
     installments: !showInstallmentsField
       ? ""
       : installmentCount === null
@@ -347,8 +371,23 @@ export function ExpenseEditor({
     }
   }
 
+  function selectKind(next: EntryKind) {
+    if (paymentMethodLocked && next === "income") return;
+    setKind(next);
+    if (next === "income") {
+      setInstallments("1");
+      setPaymentMethodAuto(false);
+    }
+  }
+
   function selectPaymentMethod(next: PaymentMethod) {
     if (paymentMethodLocked) return;
+    if (isIncome && paymentMethod === next) {
+      setPaymentMethod("");
+      setPaymentMethodManual(true);
+      setPaymentMethodAuto(false);
+      return;
+    }
     setPaymentMethod(next);
     setPaymentMethodManual(true);
     setPaymentMethodAuto(false);
@@ -357,6 +396,7 @@ export function ExpenseEditor({
 
   function applyDraft(draft: EditorFields) {
     setDraftToReview(null);
+    setKind(draft.kind);
     setDescription(draft.description);
     setPrice(draft.price);
     setDate(draft.date);
@@ -364,20 +404,23 @@ export function ExpenseEditor({
     setPaymentMethod(draft.paymentMethod);
     setPaymentMethodManual(Boolean(draft.paymentMethod));
     setPaymentMethodAuto(false);
-    setInstallments(draft.installments);
+    setInstallments(draft.kind === "income" ? "1" : draft.installments);
     setAppliedDraft(draft);
     show("manual");
   }
 
   function reviewDraft(draft: Draft) {
-    const resolvedPayment = resolveDraftPaymentMethod(draft);
-    const proposed = {
+    const resolvedKind: EntryKind = paymentMethodLocked ? "expense" : resolveDraftKind(draft);
+    const resolvedPayment = resolveDraftPaymentMethod(draft, resolvedKind);
+    const proposed: EditorFields = {
+      kind: resolvedKind,
       description: draft.description || "",
       price: inputPrice(draft.amount),
       date: draft.date || localDate(),
       category: matchCategory(draft.category, categories),
       paymentMethod: resolvedPayment,
       installments:
+        resolvedKind === "expense" &&
         resolvedPayment === "credit" &&
         draft.installments != null &&
         Number.isInteger(draft.installments) &&
@@ -429,13 +472,13 @@ export function ExpenseEditor({
     event.preventDefault();
     if (saving || diary.busy || !diary.online) return;
     setError("");
-    if (issues.length || amount === null || !paymentMethod) {
+    if (issues.length || amount === null || (!isIncome && !paymentMethod)) {
       setAttempt((previous) => previous + 1);
       return;
     }
     setSaving(true);
     try {
-      if (!expense && paymentMethod === "credit" && installmentCount !== null && installmentCount >= 2) {
+      if (!expense && !isIncome && paymentMethod === "credit" && installmentCount !== null && installmentCount >= 2) {
         const saved = await diary.saveInstallments({
           id,
           description: description.trim(),
@@ -444,9 +487,10 @@ export function ExpenseEditor({
           category: selectedCategory,
           installments: installmentCount,
         });
-        done(saved[0]?.date ?? date, installmentCount);
+        done(saved[0]?.date ?? date, installmentCount, "expense");
       } else if (
         expense &&
+        !isIncome &&
         !expense.installmentGroup &&
         paymentMethod === "credit" &&
         installmentCount !== null &&
@@ -460,21 +504,22 @@ export function ExpenseEditor({
           category: selectedCategory,
           installments: installmentCount,
         });
-        done(saved[0]?.date ?? date, installmentCount);
+        done(saved[0]?.date ?? date, installmentCount, "expense");
       } else {
         const saved = await diary.saveExpense({
           id,
+          kind,
           description: description.trim(),
           amount,
           date,
           category: selectedCategory,
-          paymentMethod,
+          paymentMethod: paymentMethod || null,
         }, Boolean(expense));
-        done(saved.date);
+        done(saved.date, undefined, kind);
       }
     } catch (err) {
       setError(err instanceof HttpError && err.status === 503
-        ? "Falha temporária ao salvar o gasto. Os campos foram mantidos. Tente novamente."
+        ? `Falha temporária ao salvar ${isIncome ? "a entrada" : "o gasto"}. Os campos foram mantidos. Tente novamente.`
         : message(err));
     } finally {
       setSaving(false);
@@ -501,11 +546,16 @@ export function ExpenseEditor({
                 ? "" : undefined
             }
           >
-            {expense ? "Editar gasto" : activeView === "voice" ? "Registro por voz" :
-              draftReady ? "Revisar rascunho" : "Novo gasto"}
+            {expense
+              ? isIncome ? "Editar entrada" : "Editar gasto"
+              : activeView === "voice"
+                ? "Registro por voz"
+                : draftReady
+                  ? "Revisar rascunho"
+                  : isIncome ? "Nova entrada" : "Novo gasto"}
           </h2>
           {activeView === "voice" && (
-            <p>Diga o valor, o que comprou, a forma de pagamento e a categoria.</p>
+            <p>Diga o valor, a descrição, a forma de pagamento ou recebimento e a categoria.</p>
           )}
         </div>
         <button
@@ -552,6 +602,38 @@ export function ExpenseEditor({
               </ul>
             </div>
           )}
+          <div className="editor-field">
+            <span className="editor-label" id="editor-kind-label">
+              Tipo
+            </span>
+            <div
+              className="editor-kind-toggle"
+              role="group"
+              aria-labelledby="editor-kind-label"
+            >
+              <button
+                type="button"
+                aria-pressed={kind === "expense"}
+                disabled={paymentMethodLocked}
+                onClick={() => selectKind("expense")}
+              >
+                Gasto
+              </button>
+              <button
+                type="button"
+                aria-pressed={kind === "income"}
+                disabled={paymentMethodLocked}
+                onClick={() => selectKind("income")}
+              >
+                Entrada
+              </button>
+            </div>
+            {paymentMethodLocked && (
+              <small className="editor-payment-hint">
+                Parcelamentos são sempre gastos e não podem ser alterados para entrada.
+              </small>
+            )}
+          </div>
           <div className="editor-fields">
             <div className="editor-field">
               <label htmlFor="editor-price">Valor (R$)</label>
@@ -597,7 +679,7 @@ export function ExpenseEditor({
           </div>
           <div className="editor-field">
             <span className="editor-label" id="editor-payment-method-label">
-              Forma de pagamento
+              {isIncome ? "Forma de recebimento (opcional)" : "Forma de pagamento"}
             </span>
             <div
               id="editor-payment-method"
@@ -734,7 +816,7 @@ export function ExpenseEditor({
             </div>
           ) : (
             <div className="editor-empty-categories" id="editor-empty-categories">
-              <p>Cadastre uma categoria pessoal antes de registrar gastos.</p>
+              <p>Cadastre uma categoria pessoal antes de registrar lançamentos.</p>
               <div className="editor-inline-category">
                 <label htmlFor="editor-new-category">Nova categoria pessoal</label>
                 <div className="editor-inline-category-row">
@@ -779,7 +861,11 @@ export function ExpenseEditor({
               )}
             </div>
           )}
-          {!diary.online && <p className="editor-alert" role="status">Reconecte para salvar o gasto.</p>}
+          {!diary.online && (
+            <p className="editor-alert" role="status">
+              {isIncome ? "Reconecte para salvar a entrada." : "Reconecte para salvar o gasto."}
+            </p>
+          )}
           {error && <p className="editor-alert" role="alert" ref={saveError} tabIndex={-1}>{error}</p>}
           <div className="editor-actions">
             <button
@@ -794,9 +880,11 @@ export function ExpenseEditor({
                   ? convertingToInstallments
                     ? `Salvar em ${installmentCount} parcelas`
                     : "Salvar alterações"
-                  : showInstallmentsField && installmentCount !== null && installmentCount >= 2
-                    ? `Confirmar ${installmentCount} parcelas`
-                    : "Confirmar gasto"}
+                  : isIncome
+                    ? "Confirmar entrada"
+                    : showInstallmentsField && installmentCount !== null && installmentCount >= 2
+                      ? `Confirmar ${installmentCount} parcelas`
+                      : "Confirmar gasto"}
               {!saving && <Icon name="check" />}
             </button>
             {draftReady ? (

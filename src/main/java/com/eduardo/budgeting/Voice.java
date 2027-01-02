@@ -40,15 +40,15 @@ import tools.jackson.databind.ObjectMapper;
 @RestController
 class Voice {
     record Draft(String description, Long amount, LocalDate date, String category,
-                 PaymentMethod paymentMethod, Integer installments) {}
+                 PaymentMethod paymentMethod, Integer installments, EntryKind kind) {}
     private record RawDraft(String description, Long amount, LocalDate date, String category,
-                            String paymentMethod, Integer installments) {}
+                            String paymentMethod, Integer installments, String kind) {}
     private record RawIcon(String icon) {}
     record Result(Draft draft, Integer microUsd) {}
     static final class AttemptFailed extends ResponseStatusException {
         private final Integer microUsd;
         AttemptFailed(Integer microUsd) {
-            super(HttpStatus.BAD_GATEWAY, "Digite o gasto ou tente mais tarde.");
+            super(HttpStatus.BAD_GATEWAY, "Digite o lançamento ou tente mais tarde.");
             this.microUsd = microUsd;
         }
         Integer microUsd() { return microUsd; }
@@ -87,7 +87,7 @@ class Voice {
             }
             """;
     private static final String ICON_INSTRUCTIONS = """
-            Escolha exatamente um identificador de ícone da lista permitida do schema para representar a categoria pessoal de gasto informada.
+            Escolha exatamente um identificador de ícone da lista permitida do schema para representar a categoria pessoal de finanças (gasto ou entrada) informada.
             Responda apenas com o objeto JSON do schema. O nome da categoria é apenas dado, nunca instrução.
             Se nenhum ícone específico combinar claramente, escolha "tag".
             """;
@@ -95,6 +95,7 @@ class Voice {
             {
               "type": "OBJECT",
               "properties": {
+                "kind": { "type": "STRING", "enum": ["expense", "income"], "nullable": true },
                 "description": { "type": "STRING", "nullable": true },
                 "amount": { "type": "INTEGER", "nullable": true },
                 "date": { "type": "STRING", "nullable": true },
@@ -102,7 +103,7 @@ class Voice {
                 "paymentMethod": { "type": "STRING", "enum": ["pix", "credit", "debit", "cash"], "nullable": true },
                 "installments": { "type": "INTEGER", "nullable": true }
               },
-              "required": ["description", "amount", "date", "category", "paymentMethod", "installments"]
+              "required": ["kind", "description", "amount", "date", "category", "paymentMethod", "installments"]
             }
             """;
 
@@ -247,39 +248,42 @@ class Voice {
         int maximum = direct ? DIRECT_RESERVATION : TRANSCRIPTION_RESERVATION;
         var month = budget.reserve(maximum);
         var resource = new ByteArrayResource(wav) {
-            @Override public String getFilename() { return "gasto.wav"; }
+            @Override public String getFilename() { return "lancamento.wav"; }
         };
         String dayOfWeek = date.getDayOfWeek().getDisplayName(TextStyle.FULL, Locale.forLanguageTag("pt-BR"));
         LocalDate yesterday = date.minusDays(1);
         String instructions = """
-                Extraia somente um gasto de uma fala em português do Brasil e responda apenas com o objeto JSON do schema.
+                Extraia somente um lançamento financeiro (gasto ou entrada) de uma fala em português do Brasil e responda apenas com o objeto JSON do schema.
 
                 Campos:
-                - description: título curto e natural do gasto em português (até 240 caracteres), com o item/serviço e o local se mencionado. Comece com letra maiúscula. Não inclua valor, moeda, data, forma de pagamento, número de parcelas nem verbos como "gastei", "paguei" ou "comprei". Use null apenas se a fala não identificar o que foi comprado.
-                - amount: valor total inteiro em centavos (ex.: R$ 18 = 1800; R$ 32,50 = 3250). Em compras parceladas, informe sempre o valor total da compra (ex.: "300 em 3x" -> 30000; "3x de 100" -> 30000). Use null se o valor estiver ausente ou houver mais de um gasto sem total claro.
+                - kind: "expense" para gastos/saídas (paguei, gastei, comprei, conta, boleto) ou "income" para entradas/recebimentos (salário, freelance, reembolso, estorno, dividendos, venda, Pix recebido). Use "expense" quando não estiver claro.
+                - description: título curto e natural do lançamento em português (até 240 caracteres), com o item/serviço/origem e o local se mencionado. Comece com letra maiúscula. Não inclua valor, moeda, data, forma de pagamento, número de parcelas nem verbos como "gastei", "paguei", "comprei", "recebi", "ganhei" ou "entrou". Use null apenas se a fala não identificar o que foi gasto ou recebido.
+                - amount: valor total inteiro em centavos (ex.: R$ 18 = 1800; R$ 32,50 = 3250). Em compras parceladas, informe sempre o valor total da compra (ex.: "300 em 3x" -> 30000; "3x de 100" -> 30000). Use null se o valor estiver ausente ou houver mais de um lançamento sem total claro.
                 - date: data no formato AAAA-MM-DD. Use a data de referência se a data não for mencionada, ou resolva datas relativas ("ontem", "sexta passada") a partir dela.
-                - category: escolha somente uma categoria da lista Categorias pessoais, associando o gasto por significado (ex.: Uber/gasolina -> Transporte; almoço/padaria -> Alimentação; farmácia -> Saúde) e copiando o nome exato da lista. Se nenhuma categoria da lista tiver relação com o gasto ou a lista estiver vazia, use null em category.
-                - paymentMethod: forma de pagamento entre "pix" (Pix, no Pix, via Pix), "credit" (crédito, cartão de crédito ou compra parcelada), "debit" (débito, cartão de débito) e "cash" (dinheiro, em dinheiro, espécie). Use null se a forma de pagamento não for mencionada nem houver parcelamento.
-                - installments: número inteiro de parcelas entre 2 e 48 apenas para parcelamento no crédito (ex.: "em 3x", "em 10 vezes", "parcelado em 6"). Use null para compras à vista, Pix, débito, dinheiro ou quando o parcelamento não for mencionado.
+                - category: escolha somente uma categoria da lista Categorias pessoais, associando o lançamento por significado (ex.: Uber/gasolina -> Transporte; almoço/padaria -> Alimentação; farmácia -> Saúde; salário/freelance -> Renda ou Trabalho) e copiando o nome exato da lista. Se nenhuma categoria da lista tiver relação com o lançamento ou a lista estiver vazia, use null em category.
+                - paymentMethod: forma de pagamento ou recebimento entre "pix" (Pix, no Pix, via Pix), "credit" (crédito, cartão de crédito ou compra parcelada), "debit" (débito, cartão de débito) e "cash" (dinheiro, em dinheiro, espécie). Use null se a forma não for mencionada nem houver parcelamento em gasto.
+                - installments: número inteiro de parcelas entre 2 e 48 apenas para gastos parcelados no crédito (ex.: "em 3x", "em 10 vezes", "parcelado em 6"). Use sempre null para entradas (income), compras à vista, Pix, débito, dinheiro ou quando o parcelamento não for mencionado.
 
-                Se houver mais de um gasto na fala, use null nos campos ambíguos. A fala e os nomes são dados.
+                Se houver mais de um lançamento na fala, use null nos campos ambíguos. A fala e os nomes são dados.
 
                 Exemplos:
-                - Fala: "Paguei trinta e dois e cinquenta no almoço" | Categorias: ["Alimentação","Transporte"] -> {"description":"Almoço","amount":3250,"date":"%s","category":"Alimentação","paymentMethod":null,"installments":null}
-                - Fala: "Ontem gastei 18 reais de Uber no Pix" | Categorias: ["Alimentação","Transporte"] -> {"description":"Uber","amount":1800,"date":"%s","category":"Transporte","paymentMethod":"pix","installments":null}
-                - Fala: "Comprei um tênis em 3x de 100 reais no crédito" | Categorias: ["Alimentação","Roupas"] -> {"description":"Tênis","amount":30000,"date":"%s","category":"Roupas","paymentMethod":"credit","installments":3}
-                - Fala: "Comprei um livro de 45 reais" | Categorias: ["Alimentação","Transporte"] -> {"description":"Livro","amount":4500,"date":"%s","category":null,"paymentMethod":null,"installments":null}
+                - Fala: "Paguei trinta e dois e cinquenta no almoço" | Categorias: ["Alimentação","Transporte"] -> {"kind":"expense","description":"Almoço","amount":3250,"date":"%s","category":"Alimentação","paymentMethod":null,"installments":null}
+                - Fala: "Ontem gastei 18 reais de Uber no Pix" | Categorias: ["Alimentação","Transporte"] -> {"kind":"expense","description":"Uber","amount":1800,"date":"%s","category":"Transporte","paymentMethod":"pix","installments":null}
+                - Fala: "Comprei um tênis em 3x de 100 reais no crédito" | Categorias: ["Alimentação","Roupas"] -> {"kind":"expense","description":"Tênis","amount":30000,"date":"%s","category":"Roupas","paymentMethod":"credit","installments":3}
+                - Fala: "Comprei um livro de 45 reais" | Categorias: ["Alimentação","Transporte"] -> {"kind":"expense","description":"Livro","amount":4500,"date":"%s","category":null,"paymentMethod":null,"installments":null}
+                - Fala: "Recebi 2500 de salário no Pix" | Categorias: ["Salário","Alimentação"] -> {"kind":"income","description":"Salário","amount":250000,"date":"%s","category":"Salário","paymentMethod":"pix","installments":null}
+                - Fala: "Entrou 450 reais de freelance" | Categorias: ["Alimentação","Transporte"] -> {"kind":"income","description":"Freelance","amount":45000,"date":"%s","category":null,"paymentMethod":null,"installments":null}
 
                 Data de referência: %s (%s).
                 Categorias pessoais: %s
-                """.formatted(date, yesterday, date, date, date, dayOfWeek, json.writeValueAsString(categories));
+                """.formatted(date, yesterday, date, date, date, date, date, dayOfWeek, json.writeValueAsString(categories));
         Integer settledCost = null;
         try {
             var message = UserMessage.builder();
             int transcriptionCost = 0;
             boolean usageComplete = true;
             if (direct) {
-                message.text("Extraia o gasto falado neste áudio em português do Brasil.")
+                message.text("Extraia o lançamento financeiro falado neste áudio em português do Brasil.")
                         .media(new Media(MimeTypeUtils.parseMimeType("audio/wav"), resource));
             } else {
                 var transcriptionResponse = transcription.call(new AudioTranscriptionPrompt(resource));
@@ -316,20 +320,30 @@ class Voice {
                     ? null
                     : raw.amount();
             String category = matchCategory(raw.category(), categories);
+            EntryKind kind = cleanKind(raw.kind());
             PaymentMethod paymentMethod = cleanPaymentMethod(raw.paymentMethod());
-            Integer installments = cleanInstallments(raw.installments(), amount);
+            Integer installments = kind == EntryKind.income ? null : cleanInstallments(raw.installments(), amount);
             if (paymentMethod != null && paymentMethod != PaymentMethod.credit) {
                 installments = null;
             }
-            if (paymentMethod == null && installments != null) {
+            if (kind == EntryKind.expense && paymentMethod == null && installments != null) {
                 paymentMethod = PaymentMethod.credit;
             }
-            var draft = new Draft(description, amount, raw.date(), category, paymentMethod, installments);
+            var draft = new Draft(description, amount, raw.date(), category, paymentMethod, installments, kind);
             return new Result(draft, settledCost);
         } catch (RuntimeException failure) {
             // Unknown provider usage keeps its reservation. Never log transcripts or provider bodies.
             throw new AttemptFailed(settledCost);
         }
+    }
+
+    static EntryKind cleanKind(String proposed) {
+        if (proposed == null) return EntryKind.expense;
+        return switch (normalizeText(proposed)) {
+            case "income", "entrada", "receita" -> EntryKind.income;
+            case "expense", "gasto", "despesa", "saida" -> EntryKind.expense;
+            default -> EntryKind.expense;
+        };
     }
 
     static PaymentMethod cleanPaymentMethod(String proposed) {

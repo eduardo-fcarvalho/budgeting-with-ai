@@ -1,5 +1,16 @@
 import { Icon } from "./Icon";
-import { localDate, money, movePeriod, periodBounds, periodRows, type Expense, type Period } from "./domain";
+import {
+  entryKind,
+  localDate,
+  money,
+  movePeriod,
+  periodBounds,
+  periodRows,
+  periodSummary,
+  signedMoney,
+  type Expense,
+  type Period,
+} from "./domain";
 import "./dashboard.css";
 
 const periodOptions = [
@@ -88,7 +99,7 @@ export function PeriodControls({ period, date, onPeriod, onDate }: PeriodProps) 
   );
 }
 
-function monthComparison(expenses: Expense[], rows: Expense[], date: string, total: number) {
+function monthComparison(expenses: Expense[], rows: Expense[], date: string, expenseTotal: number) {
   const today = localDate();
   const month = date.slice(0, 7);
   const currentMonth = today.slice(0, 7);
@@ -96,9 +107,11 @@ function monthComparison(expenses: Expense[], rows: Expense[], date: string, tot
 
   const previousDate = movePeriod("month", date, -1);
   if (previousDate === date) return null;
-  const previousRows = periodRows(expenses, "month", previousDate);
-  if (!previousRows.length) return null;
+  const previousExpenses = periodRows(expenses, "month", previousDate)
+    .filter((row) => entryKind(row) === "expense");
+  if (!previousExpenses.length) return null;
 
+  const currentExpenses = rows.filter((row) => entryKind(row) === "expense");
   const cutoff = month === currentMonth
     ? Math.min(Number(today.slice(8)), periodBounds("month", previousDate).end.getDate())
     : null;
@@ -106,56 +119,71 @@ function monthComparison(expenses: Expense[], rows: Expense[], date: string, tot
     (sum, row) => cutoff === null || Number(row.date.slice(8)) <= cutoff ? sum + row.amount : sum,
     0,
   );
-  const change = (cutoff === null ? total : sumThrough(rows)) - sumThrough(previousRows);
+  const change = (cutoff === null ? expenseTotal : sumThrough(currentExpenses)) - sumThrough(previousExpenses);
 
   if (cutoff === null) {
     return {
       favorable: change < 0,
       text: change === 0
-        ? "Mesmo total do mês anterior"
-        : `${money(Math.abs(change))} a ${change > 0 ? "mais" : "menos"} que no mês anterior`,
+        ? "Mesmo total de gastos do mês anterior"
+        : `${money(Math.abs(change))} em gastos a ${change > 0 ? "mais" : "menos"} que no mês anterior`,
     };
   }
 
   return {
     favorable: change < 0,
     text: change === 0
-      ? `Até o dia ${cutoff}, o total é igual ao do mesmo intervalo do mês anterior`
-      : `Até o dia ${cutoff}, ${money(Math.abs(change))} a ${change > 0 ? "mais" : "menos"} que no mesmo intervalo do mês anterior`,
+      ? `Até o dia ${cutoff}, gastos iguais ao mesmo intervalo do mês anterior`
+      : `Até o dia ${cutoff}, ${money(Math.abs(change))} em gastos a ${change > 0 ? "mais" : "menos"} que no mesmo intervalo do mês anterior`,
   };
 }
 
 export function Overview({
   expenses,
   rows,
-  total,
   ready,
   busy,
   ...controls
 }: PeriodProps & {
   expenses: Expense[];
   rows: Expense[];
-  total: number;
   ready: boolean;
   busy: boolean;
 }) {
   const loading = busy && !ready;
+  const summary = periodSummary(rows);
+  const balanceState =
+    summary.balance > 0 ? "positive" : summary.balance < 0 ? "negative" : "neutral";
   const comparison = ready && controls.period === "month"
-    ? monthComparison(expenses, rows, controls.date, total)
+    ? monthComparison(expenses, rows, controls.date, summary.expenseTotal)
     : null;
   return (
     <section className="summary" aria-label="Resumo do período">
       <PeriodControls {...controls} />
-      <h2>{controls.period === "month" ? "Gastos do mês" : "Gastos no período"}</h2>
-      <strong key={ready ? total : "unavailable"} className={loading ? "amount-skeleton" : undefined}>
-        {ready ? money(total) : "—"}
+      <h2>{controls.period === "month" ? "Saldo do mês" : "Saldo no período"}</h2>
+      <strong
+        key={ready ? summary.balance : "unavailable"}
+        className={loading ? "amount-skeleton" : undefined}
+        data-balance={ready ? balanceState : undefined}
+      >
+        {ready ? signedMoney(summary.balance) : "—"}
       </strong>
+      <div className="summary-flow" aria-label="Entradas e gastos do período">
+        <div className="summary-flow-item" data-kind="income">
+          <span className="summary-flow-label">Entradas</span>
+          <span className="summary-flow-value">{ready ? money(summary.incomeTotal) : "—"}</span>
+        </div>
+        <div className="summary-flow-item" data-kind="expense">
+          <span className="summary-flow-label">Gastos</span>
+          <span className="summary-flow-value">{ready ? money(summary.expenseTotal) : "—"}</span>
+        </div>
+      </div>
       <div className="summary-meta">
         <span className="period-count" role="status">
           <Icon name="receipt" />
           {ready
-            ? `${rows.length} ${rows.length === 1 ? "gasto registrado" : "gastos registrados"}`
-            : loading ? "Consultando gastos…" : "Histórico indisponível"}
+            ? `${rows.length} ${rows.length === 1 ? "lançamento registrado" : "lançamentos registrados"}`
+            : loading ? "Consultando lançamentos…" : "Histórico indisponível"}
         </span>
         {comparison && (
           <span

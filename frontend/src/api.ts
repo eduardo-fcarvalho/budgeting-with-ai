@@ -25,6 +25,8 @@ export class HttpError extends Error {
       "invalid-password": "Use uma senha com pelo menos 12 caracteres.",
       "installments-require-credit": "O parcelamento está disponível apenas para pagamentos no crédito.",
       "expense-already-installment": "Este gasto já faz parte de um parcelamento.",
+      "payment-method-required": "Selecione a forma de pagamento para este gasto.",
+      "income-cannot-be-installment": "Entradas não podem ser parceladas.",
     };
     super(authRateLimited
       ? "Muitas solicitações. Aguarde e tente novamente."

@@ -51,7 +51,7 @@ export function VoiceRecorder({
     setState("sending");
     try {
       const body = new FormData();
-      body.set("audio", stop(), "gasto.wav");
+      body.set("audio", stop(), "lancamento.wav");
       body.set("date", localDate());
       const draft = await diary.mutate<Draft>("drafts", "POST", body);
       if (!session.signal.aborted) onDraft(draft);
@@ -86,7 +86,7 @@ export function VoiceRecorder({
       if (session.signal.aborted) return;
       setError(
         err instanceof DOMException && err.name === "NotAllowedError"
-          ? "Permita o acesso ao microfone no navegador ou preencha o gasto manualmente."
+          ? "Permita o acesso ao microfone no navegador ou preencha manualmente."
           : message(err),
       );
       abortRef.current = null;
@@ -110,7 +110,7 @@ export function VoiceRecorder({
   const remainingSeconds = Math.max(0, limitSeconds - elapsed);
   const triggerLabel =
     state === "idle"
-      ? "Gravar gasto"
+      ? "Gravar lançamento"
       : state === "starting"
         ? "Abrindo microfone…"
         : state === "recording"
@@ -155,7 +155,7 @@ export function VoiceRecorder({
         {diary.online ? statusText[state] : "A gravação precisa de conexão."}
       </p>
       <p className="voice-example">
-        Ex.: “Almoço 35 reais no Pix” ou “Tênis 300 em 3x no crédito”
+        Ex.: “Almoço 35 reais no Pix” ou “Recebi 2500 de salário no Pix”
       </p>
       {error && <p className="editor-alert" role="alert">{error}</p>}
       {(state === "starting" || state === "recording") && (

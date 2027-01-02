@@ -1,6 +1,6 @@
 ---
 name: Ecoa
-description: Diário pessoal de gastos guiado por voz — precisão silenciosa de fintech moderna com clareza mobile-first, alto contraste WCAG AA e zero ruído bancário.
+description: Diário financeiro pessoal guiado por voz — precisão silenciosa de fintech moderna com clareza mobile-first, alto contraste WCAG AA e zero ruído bancário.
 colors:
   cobalt-primary: "#494fdf"
   cobalt-hover: "#3a40c4"
@@ -179,10 +179,10 @@ O Ecoa combina a disciplina limpa e de alto contraste de um app financeiro moder
 
 No modo claro, cartões brancos nítidos descansam sobre um cinza-gelo silencioso; no modo escuro, o preto puro abre espaço para cartões grafite elevados por luminosidade. O **Cobalto Ecoa** aparece com parcimônia para apontar o gesto principal do produto: o microfone de captura por voz, os filtros ativos e a confirmação do rascunho. Todo o restante recua para neutros calmos, ícones pessoais de categoria e números tabulares cristalinos.
 
-Rejeitamos explicitamente vestígios bancários que não pertencem a um diário de despesas — como prefixar cada gasto com sinal negativo (`-R$`), manter um selo verde `Online` aceso permanentemente quando a conexão está normal, ou forçar carrosséis horizontais de filtros no celular.
+Rejeitamos explicitamente vestígios bancários que não pertencem a um diário pessoal — como prefixar cada gasto individual com sinal negativo (`-R$`), manter um selo verde `Online` aceso permanentemente quando a conexão está normal, ou forçar carrosséis horizontais de filtros no celular.
 
 **Key Characteristics:**
-- Voz em primeiro plano: o botão principal carrega o ícone de microfone e abre direto a gravação, com entrada manual como alternativa discreta.
+- Voz em primeiro plano com atalho manual direto: o botão primário carrega o ícone de microfone e abre direto a gravação, acompanhado de um botão secundário `+` para lançamento manual em 1 toque.
 - Alto contraste garantido em claro e escuro (WCAG 2.1 AA em textos, ícones, chips e bordas de campo).
 - Plano por padrão com camadas tonais; sombras reservadas apenas a elementos flutuantes (barra inferior, FAB e diálogos nativos).
 - Pílulas precisas (`9999px`) em botões, abas e chips; cartões suaves (`20px`) e campos contidos (`12px`).
@@ -206,10 +206,10 @@ Uma paleta neutra de alto contraste ancorada por um único acento cobalto e oito
 - **Traço de Campo** (`field-border-light` / `field-border-dark`): Borda de inputs e seletores com contraste mínimo de 3:1 contra a superfície para clareza imediata de área editável.
 - **Tinta Carvão / Branco Puro** (`ink-light` / `ink-dark`): Texto principal, títulos e valores de gasto.
 - **Ardósia Neutra / Prata Suave** (`ink-muted-light` / `ink-muted-dark`): Metadados, subtítulos, datas, subtotais diários e rótulos de eixo dos gráficos.
-- **Noite Profunda** (`hero-deep` / `hero-surface`): Cartão Hero do total do período no Início, criando âncora visual imediata no topo da tela.
+- **Noite Profunda** (`hero-deep` / `hero-surface`): Cartão Hero do saldo do período no Início (com totais de Entradas e Gastos), criando âncora visual imediata no topo da tela.
 
 ### Semantic & Category Tones
-- **Esmeralda Calma** (`positive-light` / `positive-dark`): Variação favorável no comparativo mensal (ex.: gasto menor que o mês anterior) e confirmações positivas.
+- **Esmeralda Calma** (`positive-light` / `positive-dark`): Valores de entrada (`+R$ ...`), variação favorável no comparativo mensal (ex.: gasto menor que o mês anterior) e confirmações positivas.
 - **Carmim de Alerta** (`danger-primary` / `danger-text-dark` com `danger-tint-light` / `danger-tint-dark`): Exclusão de gasto/parcelamento, saída de sessão e mensagens de erro de formulário.
 - **Âmbar de Aviso** (`warning-ink-light` / `warning-bg-light` e equivalentes escuros): Aviso de modo offline, sincronização pendente ou voz indisponível.
 - **Oito Tons de Categoria** (`tone-0` a `tone-7`): Aplicados exclusivamente via classes CSS (`data-tone="0..7"`) nos círculos de ícone do extrato, chips e séries de gráficos — todos calibrados para contraste legível com ícone branco e sem depender de `style="..."` inline.
@@ -217,7 +217,7 @@ Uma paleta neutra de alto contraste ancorada por um único acento cobalto e oito
 ### Named Rules
 **The One Voice Rule.** O Cobalto Ecoa ocupa no máximo 10% da área visível da tela — reservado ao microfone, ao botão de confirmação e ao estado ativo de filtro/período. Sua raridade é o que guia o olho sem esforço.
 
-**The Zero-Banking-Noise Rule.** Como o Ecoa registra apenas despesas pessoais, nunca prefixamos valores com `-` (`R$ 38,50`, nunca `-R$ 38,50`), e ocultamos o indicador de rede quando conectado — o badge de status só aparece em `Offline` ou `Atualizando…`.
+**The Zero-Banking-Noise Rule.** Gastos individuais continuam limpos sem `-` (`R$ 38,50`, nunca `-R$ 38,50`). Entradas exibem prefixo `+` em Esmeralda Calma (`+R$ 2.500,00`) e selo textual `Entrada` nos metadados para não depender só de cor (WCAG 1.4.1). O **Saldo** no Hero e o **subtotal líquido de dias mistos** usam sinal explícito (`-R$ ...` quando negativo, `+R$ ...` quando positivo no extrato). O indicador de rede segue oculto quando conectado — o badge de status só aparece em `Offline` ou `Atualizando…`.
 
 ## Typography
 
@@ -226,7 +226,7 @@ Uma paleta neutra de alto contraste ancorada por um único acento cobalto e oito
 **Character:** Uma única família grotesca limpa com pesos contidos (`400` a `600`) e algarismos tabulares (`font-variant-numeric: tabular-nums`), evitando pesos exagerados e garantindo alinhamento perfeito de valores em reais.
 
 ### Hierarchy
-- **Display Stat** (`600`, `2.5rem` / `40px`, altura `1.08`, tracking `-0.04em`, tabular): Exclusivo para o total do período no Hero do Início.
+- **Display Stat** (`600`, `2.5rem` / `40px`, altura `1.08`, tracking `-0.04em`, tabular): Exclusivo para o saldo do período no Hero do Início (com totais compactos de Entradas e Gastos logo abaixo).
 - **Headline** (`600`, `1.35rem`, altura `1.22`, tracking `-0.025em`): Títulos de tela em Histórico e Ajustes (no Início, o `<h1>` é `sr-only` para não competir com o Hero).
 - **Title** (`600`, `1rem` / `16px`, altura `1.3`, tracking `-0.015em`): Títulos de cartões (`Por categoria`, `Evolução no período`, `Gastos recentes`, cabeçalho de diálogos).
 - **Body & Expense Amount** (`400` na descrição, `600` no valor; `0.9375rem` / `15px`, altura `1.3–1.45`, tabular no valor): Linhas do extrato e textos explicativos, garantindo leitura sem esforço na rua.
@@ -241,9 +241,9 @@ Uma paleta neutra de alto contraste ancorada por um único acento cobalto e oito
 
 O Ecoa é desenhado primeiro para celular de **390×844px** com uso em uma mão, expandindo para grade de duas colunas a partir de `768px` e barra lateral fixa de `220px` a partir de `1024px`, sempre contido em largura máxima de `75rem` (`1200px`) para impedir que gráficos e tabelas estiquem demais em telas largas.
 
-- **Arquitetura de 3 abas + Microfone:** `Início` (Hero + Por categoria + Gastos recentes), `Histórico` (Seletor de mês + Evolução em linhas/pontos + Busca e filtros + Extrato completo) e `Ajustes` (Categorias pessoais com ícones + Aparência + Instalar PWA + Sessão + bloco recolhido `Sobre o Ecoa`). A antiga aba redundante *Análises* é eliminada.
+- **Arquitetura de 3 abas + Captura (Manual e Voz):** `Início` (Hero com Saldo, Entradas e Gastos + Por categoria + Recentes), `Histórico` (Seletor de mês + Evolução em linhas/pontos + Busca e filtros com `Todos / Gastos / Entradas` + Extrato completo) e `Ajustes` (Categorias pessoais com ícones + Aparência + Instalar PWA + Sessão + bloco recolhido `Sobre o Ecoa`). A antiga aba redundante *Análises* é eliminada.
 - **Ritmo de espaçamento:** Escala de `4 / 8 / 12 / 16 / 24 / 32px`; cartões usam padding interno de `16px` no celular (`20px` no Hero e no desktop) com espaçamento de `12px–16px` entre blocos.
-- **Zona do polegar e alvos de toque:** Todo botão, chip, seta de mês, linha expansível, botão de fechar e input respeita área clicável mínima de **44×44px** (o FAB de microfone mede **56×56px**).
+- **Zona do polegar e alvos de toque:** Todo botão, chip, seta de mês, linha expansível, botão de fechar e input respeita área clicável mínima de **44×44px** (no mobile com voz ativa, botão manual circular **48×48px** e FAB de microfone **52×52px**; com voz desabilitada, FAB manual único de **56×56px**).
 - **Fluxo de filtros sem rolagem horizontal:** Chips de categoria no Histórico quebram linha naturalmente (`flex-wrap`), exibindo `Todas` + 3 categorias mais usadas + botão `Ver mais (+N)`.
 
 ## Elevation & Depth
@@ -293,17 +293,17 @@ Precisos e contidos — cada controle comunica seu papel pelo contraste e forma,
 - **Error:** Mensagem inline logo abaixo do campo em `danger-primary` (`danger-text-dark` no escuro) ligada via `aria-describedby` e `aria-invalid="true"`.
 
 ### Navigation
-- **Mobile (`< 1024px`):** Pílula flutuante fixa na base com **3 abas** (`Início`, `Histórico`, `Ajustes`) com ícone + rótulo (`aria-current="page"`) ao lado do **FAB circular de Microfone** (`56×56px`, `cobalt-primary`).
-- **Desktop (`>= 1024px`):** Barra lateral fixa de `220px` com marca **Ecoa**, as 3 abas em pílula horizontal, botão pílula cobalto com ícone de microfone (`Novo gasto`) e ação discreta `Adicionar à tela inicial` no rodapé quando disponível.
+- **Mobile (`< 1024px`):** Pílula flutuante fixa na base com **3 abas** (`Início`, `Histórico`, `Ajustes`) com ícone + rótulo (`aria-current="page"`) à esquerda + par compacto à direita com botão secundário circular (`+`, `48×48px`, manual, superfície `surface` com borda `1px` hairline) e botão primário circular Cobalto (`mic`, `52×52px`, voz). Quando a voz não está configurada no servidor (`voice === false`), colapsa para um único botão primário circular Cobalto (`+`, `56×56px`).
+- **Desktop (`>= 1024px`):** Barra lateral fixa de `220px` com marca **Ecoa**, as 3 abas em pílula horizontal, botão pílula cobalto `Novo por voz` (ícone de microfone) seguido do botão secundário `Novo manual` (ícone `+`) — ou apenas `Novo lançamento` quando `voice === false` — e ação discreta `Adicionar à tela inicial` no rodapé quando disponível.
 
 ### Voice Capture & Statement Row (Signature Components)
-- **Captura por voz em 1 toque:** Tocar no FAB de microfone abre diretamente o `<dialog>` de gravação pronto para ouvir (com timer de 30s, exemplo discreto de fala e botão secundário `Preencher manualmente` no rodapé). Sem voz configurada no servidor (`voice === false`), abre diretamente o editor manual sem exibir o microfone; em modo offline, a consulta segue somente leitura com o botão de novo gasto desabilitado. Após transcrever/interpretar, transita na mesma folha para o **Rascunho** editável (`Valor`, `Data`, `Descrição`, `Forma de pagamento`, `Parcelas` quando Crédito, `Categoria pessoal`) com ações claras `Confirmar gasto` e `Descartar rascunho`.
-- **Extrato com subtotal diário:** Cartão único agrupado por data (ex.: `Hoje · 28 dez` à esquerda e subtotal do dia à direita). Cada linha (`min-height: 48px`, `aria-expanded`) exibe círculo de `40px` com **ícone SVG da categoria** (`data-tone="0..7"`), descrição em `15px`, metadados em `12px` (`Categoria · Pix · 1/3`) e valor em `15px` sem sinal `-`. Tocar na linha expande `Editar` (abre `<dialog>` intitulado `Editar gasto`) e `Excluir` (bifurca `Só esta` vs `Todas (N)` em parcelados, seguido de confirmação visual).
+- **Captura em 1 toque (voz ou manual):** Tocar no FAB de microfone abre diretamente o `<dialog>` de gravação pronto para ouvir (com timer de 30s, exemplo discreto de fala para gasto ou entrada e botão secundário `Preencher manualmente` no rodapé). Tocar no botão `+` abre diretamente o editor manual com seletor segmentado `Gasto | Entrada`. Sem voz configurada no servidor (`voice === false`), exibe apenas o botão manual; em modo offline, a consulta segue somente leitura com as ações de novo lançamento desabilitadas. Após transcrever/interpretar, transita na mesma folha para o **Rascunho** editável (`Tipo`, `Valor`, `Data`, `Descrição`, `Forma de pagamento/recebimento`, `Parcelas` quando Gasto no Crédito, `Categoria pessoal`) com ações claras (`Confirmar gasto` / `Confirmar entrada` e `Descartar rascunho`).
+- **Extrato com subtotal diário:** Cartão único agrupado por data (ex.: `Hoje · 28 dez` à esquerda e subtotal do dia à direita — soma limpa para dias só com gastos, `+R$ ...` em esmeralda para dias só com entradas, ou saldo líquido com sinal explícito em dias mistos). Cada linha (`min-height: 48px`, `aria-expanded`) exibe círculo de `40px` com **ícone SVG da categoria** (`data-tone="0..7"`), descrição em `15px`, metadados em `12px` (`Categoria · Pix · 1/3` em gastos; selo `Entrada` + categoria + forma opcional em entradas) e valor em `15px` (sem `-` em gastos; `+R$ ...` em Esmeralda Calma em entradas). Tocar na linha expande `Editar` (abre `<dialog>` intitulado `Editar gasto` ou `Editar entrada`) e `Excluir` (bifurca `Só esta` vs `Todas (N)` em parcelados, seguido de confirmação visual).
 
 ### Charts & Category Icons (Signature Components)
-- **Por categoria (Início):** Botão único circular de ícone (`44×44px`, sem texto e sem slide, `aria-pressed` + `aria-label`) no canto superior direito alternando entre **Donut SVG** e **Barras verticais SVG** (top 5 categorias + `Outras`, sempre com nome legível e valor em `R$`).
-- **Evolução no período (Histórico):** Gráfico de **linhas e pontos SVG** com **1 linha do total** por padrão (4–6 rótulos de eixo X sem colisão, margem esquerda `>= 52` unidades para `R$` sem corte, sem quedas artificiais a zero) e séries separadas por categoria ao filtrar (até 3–4 com legenda explícita e pontos acessíveis via toque e teclado).
-- **Catálogo de ícones de categoria:** ~30 ícones SVG vetoriais embutidos no bundle (100% offline). Ao criar uma categoria em *Ajustes*, a IA sugere automaticamente o ícone mais adequado (com fallback local determinístico) e permite troca manual.
+- **Por categoria (Início):** Alternador compacto `Gastos | Entradas` (foco em `Gastos` por padrão) ao lado do botão único circular de ícone (`44×44px`, sem texto e sem slide, `aria-pressed` + `aria-label`) no canto superior direito alternando entre **Donut SVG** e **Barras verticais SVG** (top 5 categorias + `Outras`, sempre com nome legível e valor em `R$`).
+- **Evolução no período (Histórico):** Gráfico de **linhas e pontos SVG** que acompanha o filtro `Todos / Gastos / Entradas`: em `Todos` com ambos os tipos presentes e sem categoria filtrada, plota `Gastos` (cobalto contínuo) e `Entradas` (esmeralda tracejado) com legenda explícita; nos demais casos, exibe 1 linha do total por padrão (4–6 rótulos de eixo X sem colisão, margem esquerda `>= 52` unidades para `R$` sem corte, sem quedas artificiais a zero) ou séries por categoria ao filtrar (até 3–4 com legenda e pontos acessíveis via toque e teclado).
+- **Catálogo de ícones de categoria:** ~30 ícones SVG vetoriais embutidos no bundle (100% offline). Ao criar uma categoria em *Ajustes*, a IA sugere automaticamente o ícone mais adequado (com fallback local determinístico para gastos e entradas) e permite troca manual.
 
 ## Do's and Don'ts
 
@@ -315,7 +315,7 @@ Precisos e contidos — cada controle comunica seu papel pelo contraste e forma,
 - **Do** oferecer saída clara em estados vazios (`Limpar filtros`) e confirmação explícita em ações destrutivas (`Excluir`, `Sair`).
 
 ### Don't:
-- **Don't** prefixar valores de despesas com sinal negativo (`-R$`) nem manter um badge `Online` fixo no cabeçalho quando a rede está normal.
+- **Don't** prefixar gastos individuais com sinal negativo (`-R$`) nem manter um badge `Online` fixo no cabeçalho quando a rede está normal (use `+R$` em esmeralda + selo textual `Entrada` para entradas, e sinal explícito apenas no Saldo do Hero e em subtotais líquidos mistos).
 - **Don't** usar rolagem horizontal em chips de filtro de categoria; quebre em linhas com `flex-wrap` e `Ver mais (+N)`.
 - **Don't** plotar 6+ linhas coloridas simultâneas sem legenda ou barras sem nome textual da categoria.
 - **Don't** exigir múltiplos menus antes de começar a gravar um gasto por voz quando o usuário toca no botão Microfone.

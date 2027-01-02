@@ -12,7 +12,7 @@ import {
   snapshot,
   type Marker,
 } from "./storage";
-import { type Expense, type Snapshot } from "./domain";
+import { entryKind, type Expense, type Snapshot } from "./domain";
 import { fallbackCategoryIcon, normalizeCategoryIcon } from "./categoryIcons";
 
 type CategoryResponse = string | { name: string; icon?: string | null };
@@ -33,7 +33,7 @@ function normalizeCategories(raw: CategoryResponse[]) {
   return { categories, categoryIcons };
 }
 
-const offlineNotice = "Consulta offline. Reconecte para registrar ou atualizar gastos.";
+const offlineNotice = "Consulta offline. Reconecte para registrar ou atualizar lançamentos.";
 const pendingSyncNotice = "A sincronização do histórico está pendente.";
 
 function isTemporaryReadFailure(error: unknown) {
@@ -400,10 +400,15 @@ export function useDiary() {
     }
   }
   function saveExpense(expense: Expense, editing: boolean) {
+    const payload: Expense = {
+      ...expense,
+      kind: entryKind(expense),
+      paymentMethod: expense.paymentMethod ?? null,
+    };
     return mutate<Expense>(
       editing ? "expenses/" + expense.id : "expenses",
       editing ? "PUT" : "POST",
-      JSON.stringify(expense),
+      JSON.stringify(payload),
       (previous, saved) => ({
         ...previous,
         expenses: [...previous.expenses.filter((row) => row.id !== saved.id), saved],
