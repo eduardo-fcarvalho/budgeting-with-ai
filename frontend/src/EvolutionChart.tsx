@@ -4,6 +4,7 @@ import {
   evolutionSeries,
   money,
   sampleTickIndices,
+  type EntryKind,
   type Expense,
   type Period,
 } from "./domain";
@@ -55,11 +56,13 @@ export function EvolutionChart({
   rows,
   period,
   selectedCategories = [],
+  kindFilter = "all",
   onSelectCategory,
 }: {
   rows: Expense[];
   period: Period;
   selectedCategories?: string[];
+  kindFilter?: EntryKind | "all";
   onSelectCategory?: (category: string) => void;
 }) {
   const titleId = useId();
@@ -69,7 +72,7 @@ export function EvolutionChart({
     key: string;
   } | null>(null);
 
-  const data = evolutionSeries(rows, period, selectedCategories);
+  const data = evolutionSeries(rows, period, selectedCategories, kindFilter);
   const { buckets, series, maxAmount } = data;
   const hasData = buckets.length > 0 && series.length > 0;
 
@@ -150,7 +153,19 @@ export function EvolutionChart({
   const yFor = (amount: number) =>
     plotBottom - (Math.max(0, amount) / yMax) * plotH;
 
-  const showLegend = selectedCategories.length > 0 && series.length > 0;
+  const showLegend = series.length > 1 || (selectedCategories.length > 0 && series.length > 0);
+  const emptyText =
+    kindFilter === "income"
+      ? "Sem entradas neste período para exibir a evolução."
+      : kindFilter === "expense"
+        ? "Sem gastos neste período para exibir a evolução."
+        : "Sem lançamentos neste período para exibir a evolução.";
+  const chartAriaLabel =
+    kindFilter === "income"
+      ? "Gráfico de evolução das entradas no período"
+      : kindFilter === "expense"
+        ? "Gráfico de evolução dos gastos no período"
+        : "Gráfico de evolução dos lançamentos no período";
 
   return (
     <section className="evolution-card" aria-labelledby={titleId}>
@@ -165,7 +180,7 @@ export function EvolutionChart({
 
       {!hasData ? (
         <p className="evolution-empty">
-          Sem gastos neste período para exibir a evolução.
+          {emptyText}
         </p>
       ) : (
         <div className="evolution-chart">
@@ -173,7 +188,7 @@ export function EvolutionChart({
             viewBox={`0 0 ${viewWidth} ${viewHeight}`}
             className="evolution-svg"
             role="group"
-            aria-label="Gráfico de evolução dos gastos no período"
+            aria-label={chartAriaLabel}
           >
             {yTicks.map((tickValue) => {
               const y = yFor(tickValue);
@@ -307,7 +322,13 @@ export function EvolutionChart({
                   series.length > 1
                     ? seriesDashPatterns[seriesIndex % seriesDashPatterns.length]
                     : undefined;
-                const canToggle = Boolean(onSelectCategory && entry.id !== "__other__");
+                const canToggle = Boolean(
+                  onSelectCategory &&
+                    entry.id !== "__other__" &&
+                    entry.id !== "expense" &&
+                    entry.id !== "income" &&
+                    entry.id !== "total",
+                );
                 const content = (
                   <>
                     <CategoryDot tone={entry.tone} />

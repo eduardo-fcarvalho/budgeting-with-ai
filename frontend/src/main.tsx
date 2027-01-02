@@ -7,12 +7,14 @@ import { CategoryIcon, resolveCategoryIcon } from "./categoryIcons";
 import { CategorySettings } from "./CategorySettings";
 import {
   cents,
+  entryKind,
   filterHistoryExpenses,
   localDate,
   paymentMethods,
   periodBounds,
   periodRows,
   totals,
+  type EntryKind,
   type Expense,
   type PaymentMethod,
   type Period,
@@ -104,7 +106,7 @@ const screenHash = {
 } as const;
 
 const screenTitle = {
-  home: "Meus gastos",
+  home: "Meu diário",
   history: "Histórico",
   settings: "Ajustes",
 } as const;
@@ -153,7 +155,9 @@ function Book({ diary }: { diary: Diary }) {
   const [period, setPeriod] = useState<Period>("month");
   const [date, setDate] = useState(localDate);
   const [homeCategory, setHomeCategory] = useState<string | null>(null);
+  const [homeKind, setHomeKind] = useState<EntryKind>("expense");
   const [historySearch, setHistorySearch] = useState("");
+  const [historyKind, setHistoryKind] = useState<EntryKind | "all">("all");
   const [historyCategories, setHistoryCategories] = useState<string[]>([]);
   const [historyPayment, setHistoryPayment] = useState<PaymentMethod | "all">("all");
   const [historyInstallment, setHistoryInstallment] = useState<"all" | "single" | "installment">("all");
@@ -238,6 +242,7 @@ function Book({ diary }: { diary: Diary }) {
 
   function clearHistoryFilters() {
     setHistorySearch("");
+    setHistoryKind("all");
     setHistoryCategories([]);
     setHistoryPayment("all");
     setHistoryInstallment("all");
@@ -261,8 +266,9 @@ function Book({ diary }: { diary: Diary }) {
     clearHistoryFilters();
   }
 
-  function openHistory(category: string | null) {
+  function openHistory(category: string | null, kind: EntryKind | "all" = "all") {
     setHistorySearch("");
+    setHistoryKind(kind);
     setHistoryCategories(category ? [category] : []);
     setHistoryPayment("all");
     setHistoryInstallment("all");
@@ -271,16 +277,18 @@ function Book({ diary }: { diary: Diary }) {
     navigate("history");
   }
 
-  function finishEditing(savedDate?: string, savedInstallments?: number) {
+  function finishEditing(savedDate?: string, savedInstallments?: number, savedKind?: EntryKind) {
     if (savedDate) {
       const { start, end } = periodBounds(period, date);
       const text = editor?.expense
         ? savedInstallments && savedInstallments >= 2
           ? `Gasto parcelado em ${savedInstallments}x salvo`
           : "Alterações salvas"
-        : savedInstallments && savedInstallments >= 2
-          ? `Gasto parcelado em ${savedInstallments}x confirmado`
-          : "Gasto confirmado";
+        : savedKind === "income"
+          ? "Entrada confirmada"
+          : savedInstallments && savedInstallments >= 2
+            ? `Gasto parcelado em ${savedInstallments}x confirmado`
+            : "Gasto confirmado";
       setNotice(savedDate < localDate(start) || savedDate > localDate(end)
         ? { text: `${text} para ${periodName("day", savedDate)}.`, date: savedDate }
         : { text: `${text}.` });
@@ -332,11 +340,13 @@ function Book({ diary }: { diary: Diary }) {
     (maxAmountCents !== null ? 1 : 0);
   const hasHistoryFilters =
     Boolean(historySearch.trim()) ||
+    historyKind !== "all" ||
     historyCategories.length > 0 ||
     activeHiddenFilters > 0 ||
     Boolean(historyMinTrimmed || historyMaxTrimmed);
   const filteredHistoryRows = filterHistoryExpenses(rows, {
     search: historySearch,
+    kind: historyKind,
     categories: historyCategories,
     paymentMethod: historyPayment,
     installmentType: historyInstallment,
@@ -377,8 +387,9 @@ function Book({ diary }: { diary: Diary }) {
     0,
     allHistoryCategories.length - collapsedCategories.length,
   );
-  const groups = totals(rows);
-  const total = groups.reduce((sum, [, value]) => sum + value, 0);
+  const breakdownRows = rows.filter((row) => entryKind(row) === homeKind);
+  const groups = totals(breakdownRows);
+  const breakdownTotal = groups.reduce((sum, [, value]) => sum + value, 0);
   const ready = Boolean(data);
   const controls = {
     period,
@@ -387,7 +398,7 @@ function Book({ diary }: { diary: Diary }) {
     onDate: (next: string) => changePeriod(period, next),
   };
   const overview = (
-    <Overview {...controls} expenses={expenses} rows={rows} total={total} ready={ready} busy={busy} />
+    <Overview {...controls} expenses={expenses} rows={rows} ready={ready} busy={busy} />
   );
   function expenseHistory(recent = false) {
     return (
@@ -396,7 +407,7 @@ function Book({ diary }: { diary: Diary }) {
         rows={
           recent
             ? homeCategory
-              ? rows.filter((row) => row.category === homeCategory)
+              ? rows.filter((row) => row.category === homeCategory && entryKind(row) === homeKind)
               : rows
             : filteredHistoryRows
         }
@@ -417,7 +428,7 @@ function Book({ diary }: { diary: Diary }) {
         searchControlled={!recent}
         searchQuery={recent ? "" : historySearch}
         headingRef={recent ? recentHeading : undefined}
-        onHistory={() => openHistory(homeCategory)}
+        onHistory={() => openHistory(homeCategory, homeCategory ? homeKind : "all")}
       />
     );
   }
@@ -428,6 +439,7 @@ function Book({ diary }: { diary: Diary }) {
         screen={screen}
         onNavigate={navigate}
         onNew={() => openEditor(voiceDisabled ? "manual" : "voice")}
+        onNewManual={() => openEditor("manual")}
         onInstall={installPrompt.canInstall ? () => void handleInstall() : undefined}
         online={online}
         busy={busy}
@@ -465,8 +477,13 @@ function Book({ diary }: { diary: Diary }) {
                 {overview}
                 <Breakdown
                   groups={groups}
-                  total={total}
+                  total={breakdownTotal}
                   selected={homeCategory}
+                  kind={homeKind}
+                  onKindChange={(next) => {
+                    setHomeKind(next);
+                    setHomeCategory(null);
+                  }}
                   onSelect={(category) => setHomeCategory(homeCategory === category ? null : category)}
                   onViewFiltered={() => {
                     recentHeading.current?.focus({ preventScroll: true });
@@ -483,6 +500,24 @@ function Book({ diary }: { diary: Diary }) {
             <>
               <div className="period-panel"><PeriodControls {...controls} /></div>
               <section className="history-filters-panel" aria-label="Filtros do histórico">
+                <div className="history-kind-toggle" role="group" aria-label="Tipo de lançamento">
+                  {(
+                    [
+                      ["all", "Todos"],
+                      ["expense", "Gastos"],
+                      ["income", "Entradas"],
+                    ] as const
+                  ).map(([value, label]) => (
+                    <button
+                      key={value}
+                      type="button"
+                      aria-pressed={historyKind === value}
+                      onClick={() => setHistoryKind(value)}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
                 <label className="history-search">
                   <span>Buscar no histórico</span>
                   <input
@@ -586,8 +621,8 @@ function Book({ diary }: { diary: Diary }) {
                       </div>
                     </div>
                     <div className="history-filter-group">
-                      <span className="history-filter-label">Tipo</span>
-                      <div className="history-filter-options" role="group" aria-label="Tipo de gasto">
+                      <span className="history-filter-label">Parcelamento</span>
+                      <div className="history-filter-options" role="group" aria-label="Parcelamento">
                         {(
                           [
                             ["all", "Todos"],
@@ -645,6 +680,7 @@ function Book({ diary }: { diary: Diary }) {
                 rows={filteredHistoryRows}
                 period={period}
                 selectedCategories={historyCategories}
+                kindFilter={historyKind}
                 onSelectCategory={toggleHistoryCategory}
               />
               {expenseHistory()}
@@ -729,7 +765,7 @@ function Book({ diary }: { diary: Diary }) {
                 </summary>
                 <div className="settings-about-body">
                   <p>
-                    Diário pessoal de gastos guiado por voz, com cópia offline no aparelho e foco em privacidade.
+                    Diário pessoal de gastos e entradas guiado por voz, com cópia offline no aparelho e foco em privacidade.
                   </p>
                   <dl className="settings-about-meta">
                     <div>

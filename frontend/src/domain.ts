@@ -27,22 +27,29 @@ export function detectPaymentMethod(text: string): PaymentMethod | null {
   return matches.length === 1 ? matches[0].method : null;
 }
 
+export type EntryKind = "expense" | "income";
+
 export type Expense = {
   id: string;
   description: string;
   amount: number;
   date: string;
   category: string;
+  kind?: EntryKind;
   paymentMethod?: PaymentMethod | null;
   installmentGroup?: string | null;
   installmentNumber?: number | null;
   installmentTotal?: number | null;
 };
+export function entryKind(row: Pick<Expense, "kind">): EntryKind {
+  return row.kind === "income" ? "income" : "expense";
+}
 export type Draft = {
   description: string | null;
   amount: number | null;
   date: string | null;
   category: string | null;
+  kind?: EntryKind | null;
   paymentMethod?: PaymentMethod | null;
   installments?: number | null;
 };
@@ -57,6 +64,43 @@ export const money = (amount: number) =>
     style: "currency",
     currency: "BRL",
   });
+
+export function signedMoney(amount: number, showPlus = false): string {
+  if (amount < 0) return `-${money(Math.abs(amount))}`;
+  if (amount > 0 && showPlus) return `+${money(amount)}`;
+  return money(amount === 0 ? 0 : amount);
+}
+
+export type PeriodSummary = {
+  incomeTotal: number;
+  expenseTotal: number;
+  balance: number;
+  incomeCount: number;
+  expenseCount: number;
+};
+
+export function periodSummary(rows: Expense[]): PeriodSummary {
+  let incomeTotal = 0;
+  let expenseTotal = 0;
+  let incomeCount = 0;
+  let expenseCount = 0;
+  for (const row of rows) {
+    if (entryKind(row) === "income") {
+      incomeTotal += row.amount;
+      incomeCount += 1;
+    } else {
+      expenseTotal += row.amount;
+      expenseCount += 1;
+    }
+  }
+  return {
+    incomeTotal,
+    expenseTotal,
+    balance: incomeTotal - expenseTotal,
+    incomeCount,
+    expenseCount,
+  };
+}
 
 export function cents(value: string): number | null {
   const amount = value.trim().replace(/^R\$\s*/, "");
@@ -141,6 +185,7 @@ export function normalizeSearch(text: string): string {
 export type HistoryFilters = {
   search?: string;
   categories?: string[];
+  kind?: EntryKind | "all";
   paymentMethod?: PaymentMethod | "all";
   installmentType?: "all" | "single" | "installment";
   minAmount?: number | null;
@@ -156,6 +201,7 @@ export function filterHistoryExpenses(
     filters.categories && filters.categories.length > 0
       ? new Set(filters.categories)
       : null;
+  const kindFilter = filters.kind && filters.kind !== "all" ? filters.kind : null;
   const payment =
     filters.paymentMethod && filters.paymentMethod !== "all"
       ? filters.paymentMethod
@@ -179,6 +225,7 @@ export function filterHistoryExpenses(
     ) {
       return false;
     }
+    if (kindFilter && entryKind(row) !== kindFilter) return false;
     if (selectedCategories && !selectedCategories.has(row.category)) return false;
     if (payment && row.paymentMethod !== payment) return false;
     const isInstallment = Boolean(
@@ -319,12 +366,16 @@ export function evolutionSeries(
   rows: Expense[],
   period: Period,
   selectedCategories: string[] = [],
+  kindFilter: EntryKind | "all" = "all",
 ): EvolutionData {
   const hasFilter = selectedCategories.length > 0;
   const selectedSet = hasFilter ? new Set(selectedCategories) : null;
-  const relevantRows = selectedSet
-    ? rows.filter((row) => selectedSet.has(row.category) && row.amount > 0)
-    : rows.filter((row) => row.amount > 0);
+  const relevantRows = rows.filter((row) => {
+    if (row.amount <= 0) return false;
+    if (kindFilter !== "all" && entryKind(row) !== kindFilter) return false;
+    if (selectedSet && !selectedSet.has(row.category)) return false;
+    return true;
+  });
 
   if (relevantRows.length === 0) {
     return { buckets: [], series: [], maxAmount: 0 };
@@ -339,30 +390,70 @@ export function evolutionSeries(
   const bucketIndexByKey = new Map(buckets.map((bucket, index) => [bucket.key, index]));
 
   if (!hasFilter) {
-    const totalByKey = new Map<string, number>();
+    const expenseByKey = new Map<string, number>();
+    const incomeByKey = new Map<string, number>();
     for (const row of relevantRows) {
       const key = period === "year" ? row.date.slice(0, 7) : row.date.slice(0, 10);
-      totalByKey.set(key, (totalByKey.get(key) ?? 0) + row.amount);
-    }
-    const points: EvolutionPoint[] = [];
-    let maxAmount = 0;
-    for (const bucket of buckets) {
-      const amount = totalByKey.get(bucket.key) ?? 0;
-      if (amount > 0) {
-        if (amount > maxAmount) maxAmount = amount;
-        points.push({
-          bucketIndex: bucketIndexByKey.get(bucket.key)!,
-          key: bucket.key,
-          label: bucket.label,
-          fullLabel: bucket.fullLabel,
-          amount,
-        });
+      if (entryKind(row) === "income") {
+        incomeByKey.set(key, (incomeByKey.get(key) ?? 0) + row.amount);
+      } else {
+        expenseByKey.set(key, (expenseByKey.get(key) ?? 0) + row.amount);
       }
     }
+    const buildPoints = (totalsByKey: Map<string, number>) => {
+      const points: EvolutionPoint[] = [];
+      let localMax = 0;
+      for (const bucket of buckets) {
+        const amount = totalsByKey.get(bucket.key) ?? 0;
+        if (amount > 0) {
+          if (amount > localMax) localMax = amount;
+          points.push({
+            bucketIndex: bucketIndexByKey.get(bucket.key)!,
+            key: bucket.key,
+            label: bucket.label,
+            fullLabel: bucket.fullLabel,
+            amount,
+          });
+        }
+      }
+      return { points, localMax };
+    };
+    const expenseBuilt = buildPoints(expenseByKey);
+    const incomeBuilt = buildPoints(incomeByKey);
+    const hasExpense = expenseBuilt.points.length > 0;
+    const hasIncome = incomeBuilt.points.length > 0;
+
+    if (kindFilter === "all" && hasExpense && hasIncome) {
+      return {
+        buckets,
+        series: [
+          { id: "expense", label: "Gastos", tone: "1", points: expenseBuilt.points },
+          { id: "income", label: "Entradas", tone: "0", points: incomeBuilt.points },
+        ],
+        maxAmount: Math.max(expenseBuilt.localMax, incomeBuilt.localMax),
+      };
+    }
+
+    if (kindFilter === "income" || (kindFilter === "all" && hasIncome && !hasExpense)) {
+      return {
+        buckets,
+        series: [{ id: "income", label: "Entradas", tone: "0", points: incomeBuilt.points }],
+        maxAmount: incomeBuilt.localMax,
+      };
+    }
+
+    if (kindFilter === "expense") {
+      return {
+        buckets,
+        series: [{ id: "expense", label: "Gastos", tone: "1", points: expenseBuilt.points }],
+        maxAmount: expenseBuilt.localMax,
+      };
+    }
+
     return {
       buckets,
-      series: [{ id: "total", label: "Total", tone: "1", points }],
-      maxAmount,
+      series: [{ id: "total", label: "Total", tone: "1", points: expenseBuilt.points }],
+      maxAmount: expenseBuilt.localMax,
     };
   }
 

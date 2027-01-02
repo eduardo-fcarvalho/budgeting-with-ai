@@ -4,6 +4,7 @@ import {
   categoryTone,
   cents,
   detectPaymentMethod,
+  entryKind,
   evolutionSeries,
   filterHistoryExpenses,
   localDate,
@@ -11,7 +12,9 @@ import {
   normalizeSearch,
   paymentMethodLabel,
   periodRows,
+  periodSummary,
   sampleTickIndices,
+  signedMoney,
   splitInstallments,
   topCategoryGroups,
   totals,
@@ -50,6 +53,14 @@ test("códigos de categoria pessoal e pagamento mapeiam mensagens específicas",
   assert.equal(
     new HttpError(409, "expense-already-installment").message,
     "Este gasto já faz parte de um parcelamento.",
+  );
+  assert.equal(
+    new HttpError(400, "payment-method-required").message,
+    "Selecione a forma de pagamento para este gasto.",
+  );
+  assert.equal(
+    new HttpError(400, "income-cannot-be-installment").message,
+    "Entradas não podem ser parceladas.",
   );
 });
 
@@ -437,4 +448,94 @@ test("filterHistoryExpenses combina múltiplas categorias, pagamento, parcelamen
     filterHistoryExpenses(rows, { search: "  cafe  ", paymentMethod: "pix" }).map((r) => r.id),
     ["1"],
   );
+});
+
+test("entryKind, signedMoney e periodSummary lidam com entradas, gastos e registros legados", () => {
+  assert.equal(entryKind({}), "expense");
+  assert.equal(entryKind({ kind: undefined }), "expense");
+  assert.equal(entryKind({ kind: "expense" }), "expense");
+  assert.equal(entryKind({ kind: "income" }), "income");
+
+  const norm = (value) => value.replace(/\s/g, " ");
+  assert.equal(norm(signedMoney(0)), "R$ 0,00");
+  assert.equal(norm(signedMoney(-0)), "R$ 0,00");
+  assert.equal(norm(signedMoney(0, true)), "R$ 0,00");
+  assert.equal(norm(signedMoney(15050)), "R$ 150,50");
+  assert.equal(norm(signedMoney(15050, true)), "+R$ 150,50");
+  assert.equal(norm(signedMoney(-4290)), "-R$ 42,90");
+  assert.equal(norm(signedMoney(-4290, true)), "-R$ 42,90");
+
+  const summary = periodSummary([
+    { id: "1", description: "Salário", amount: 500000, date: "2026-03-01", category: "Renda", kind: "income" },
+    { id: "2", description: "Freela", amount: 120000, date: "2026-03-10", category: "Renda", kind: "income", paymentMethod: "pix" },
+    { id: "3", description: "Aluguel", amount: 220000, date: "2026-03-05", category: "Casa", kind: "expense", paymentMethod: "pix" },
+    { id: "4", description: "Legado sem kind", amount: 30000, date: "2026-03-08", category: "Mercado", paymentMethod: "debit" },
+  ]);
+  assert.deepEqual(summary, {
+    incomeTotal: 620000,
+    expenseTotal: 250000,
+    balance: 370000,
+    incomeCount: 2,
+    expenseCount: 2,
+  });
+
+  const negative = periodSummary([
+    { id: "1", description: "Reembolso", amount: 5000, date: "2026-03-01", category: "Outros", kind: "income" },
+    { id: "2", description: "Compra", amount: 12000, date: "2026-03-02", category: "Casa", kind: "expense" },
+  ]);
+  assert.equal(negative.balance, -7000);
+});
+
+test("filterHistoryExpenses e evolutionSeries respeitam kindFilter com gastos e entradas", () => {
+  const rows = [
+    { id: "e1", description: "Almoço", amount: 4000, date: "2026-03-01", category: "Alimentação", paymentMethod: "pix" },
+    { id: "i1", description: "Salário", amount: 300000, date: "2026-03-01", category: "Renda", kind: "income", paymentMethod: null },
+    { id: "e2", description: "Mercado", amount: 18000, date: "2026-03-05", category: "Mercado", kind: "expense", paymentMethod: "credit" },
+    { id: "i2", description: "Freelance", amount: 85000, date: "2026-03-10", category: "Renda", kind: "income", paymentMethod: "pix" },
+  ];
+
+  assert.deepEqual(filterHistoryExpenses(rows, { kind: "all" }).map((r) => r.id), ["e1", "i1", "e2", "i2"]);
+  assert.deepEqual(filterHistoryExpenses(rows, { kind: "expense" }).map((r) => r.id), ["e1", "e2"]);
+  assert.deepEqual(filterHistoryExpenses(rows, { kind: "income" }).map((r) => r.id), ["i1", "i2"]);
+  assert.deepEqual(
+    filterHistoryExpenses(rows, { kind: "income", paymentMethod: "pix" }).map((r) => r.id),
+    ["i2"],
+  );
+
+  const both = evolutionSeries(rows, "month", [], "all");
+  assert.equal(both.series.length, 2);
+  assert.deepEqual(
+    both.series.map((s) => ({ id: s.id, label: s.label, tone: s.tone })),
+    [
+      { id: "expense", label: "Gastos", tone: "1" },
+      { id: "income", label: "Entradas", tone: "0" },
+    ],
+  );
+  assert.deepEqual(both.series[0].points.map((p) => [p.key, p.amount]), [
+    ["2026-03-01", 4000],
+    ["2026-03-05", 18000],
+  ]);
+  assert.deepEqual(both.series[1].points.map((p) => [p.key, p.amount]), [
+    ["2026-03-01", 300000],
+    ["2026-03-10", 85000],
+  ]);
+  assert.equal(both.maxAmount, 300000);
+
+  const onlyExpense = evolutionSeries(rows, "month", [], "expense");
+  assert.equal(onlyExpense.series.length, 1);
+  assert.equal(onlyExpense.series[0].id, "expense");
+  assert.equal(onlyExpense.series[0].label, "Gastos");
+  assert.equal(onlyExpense.series[0].tone, "1");
+
+  const onlyIncome = evolutionSeries(rows, "month", [], "income");
+  assert.equal(onlyIncome.series.length, 1);
+  assert.equal(onlyIncome.series[0].id, "income");
+  assert.equal(onlyIncome.series[0].label, "Entradas");
+  assert.equal(onlyIncome.series[0].tone, "0");
+
+  const incomeOnlyRows = evolutionSeries(rows.filter((r) => r.kind === "income"), "month", [], "all");
+  assert.equal(incomeOnlyRows.series.length, 1);
+  assert.equal(incomeOnlyRows.series[0].id, "income");
+  assert.equal(incomeOnlyRows.series[0].label, "Entradas");
+  assert.equal(incomeOnlyRows.series[0].tone, "0");
 });

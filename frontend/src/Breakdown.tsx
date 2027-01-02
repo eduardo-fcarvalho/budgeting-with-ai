@@ -1,5 +1,5 @@
 import { useId, useState, type KeyboardEvent } from "react";
-import { categoryTone, money, topCategoryGroups } from "./domain";
+import { categoryTone, money, topCategoryGroups, type EntryKind } from "./domain";
 import { Icon } from "./Icon";
 
 const percent = new Intl.NumberFormat("pt-BR", {
@@ -72,6 +72,8 @@ export function Breakdown({
   onSelect,
   onViewFiltered,
   ready,
+  kind = "expense",
+  onKindChange,
 }: {
   groups: [string, number][];
   total: number;
@@ -79,12 +81,16 @@ export function Breakdown({
   onSelect: (category: string) => void;
   onViewFiltered?: () => void;
   ready: boolean;
+  kind?: EntryKind;
+  onKindChange?: (kind: EntryKind) => void;
 }) {
   const title = useId();
   const otherListId = useId();
   const [mode, setMode] = useState<"donut" | "bars">("donut");
   const [showOther, setShowOther] = useState(false);
 
+  const isIncome = kind === "income";
+  const nounPlural = isIncome ? "entradas" : "gastos";
   const opensHistory = selected === undefined;
   const slices = total > 0 ? topCategoryGroups(groups, 5) : [];
   const topSlices = slices.filter((slice) => !slice.isOther);
@@ -130,8 +136,8 @@ export function Breakdown({
     const shareLabel = formatShare(share);
     const active = selected === category;
     const action = opensHistory
-      ? `Ver gastos de ${category} no histórico`
-      : `Filtrar gastos recentes por ${category}`;
+      ? `Ver ${nounPlural} de ${category} no histórico`
+      : `Filtrar ${isIncome ? "entradas" : "gastos"} recentes por ${category}`;
     return (
       <li key={category}>
         <button
@@ -155,7 +161,7 @@ export function Breakdown({
         </button>
         {active && onViewFiltered && (
           <button type="button" className="text legend-action" onClick={onViewFiltered}>
-            Ver gastos filtrados
+            {isIncome ? "Ver entradas filtradas" : "Ver gastos filtrados"}
           </button>
         )}
       </li>
@@ -166,32 +172,52 @@ export function Breakdown({
     <section className="breakdown" aria-labelledby={title}>
       <div className="dashboard-card-heading">
         <h2 id={title}>Por categoria</h2>
-        {groups.length > 0 && (
-          <>
-            <button
-              type="button"
-              className="secondary chart-mode-toggle"
-              aria-label={
-                mode === "donut"
-                  ? "Alternar para gráfico de barras"
-                  : "Alternar para gráfico circular"
-              }
-              aria-pressed={mode === "bars"}
-              onClick={() => setMode((current) => (current === "donut" ? "bars" : "donut"))}
-            >
-              <Icon name={mode === "donut" ? "bars" : "donut"} size={20} />
-            </button>
-            <span className="sr-only" aria-live="polite">
-              {mode === "donut" ? "Gráfico circular ativo" : "Gráfico de barras ativo"}
-            </span>
-          </>
-        )}
+        <div className="breakdown-header-actions">
+          {onKindChange && (
+            <div className="breakdown-kind-toggle" role="group" aria-label="Tipo no gráfico por categoria">
+              <button
+                type="button"
+                aria-pressed={kind === "expense"}
+                onClick={() => onKindChange("expense")}
+              >
+                Gastos
+              </button>
+              <button
+                type="button"
+                aria-pressed={kind === "income"}
+                onClick={() => onKindChange("income")}
+              >
+                Entradas
+              </button>
+            </div>
+          )}
+          {groups.length > 0 && (
+            <>
+              <button
+                type="button"
+                className="secondary chart-mode-toggle"
+                aria-label={
+                  mode === "donut"
+                    ? "Alternar para gráfico de barras"
+                    : "Alternar para gráfico circular"
+                }
+                aria-pressed={mode === "bars"}
+                onClick={() => setMode((current) => (current === "donut" ? "bars" : "donut"))}
+              >
+                <Icon name={mode === "donut" ? "bars" : "donut"} size={20} />
+              </button>
+              <span className="sr-only" aria-live="polite">
+                {mode === "donut" ? "Gráfico circular ativo" : "Gráfico de barras ativo"}
+              </span>
+            </>
+          )}
+        </div>
       </div>
       {groups.length > 0 && (
         <p className="breakdown-hint">
           {opensHistory
-            ? "Escolha uma categoria para abrir o Histórico filtrado."
-            : "Escolha uma categoria para filtrar os gastos recentes."}
+            ? `Escolha uma categoria para abrir o Histórico filtrado por ${nounPlural}.`
+            : `Escolha uma categoria para filtrar ${isIncome ? "as entradas" : "os gastos"} recentes.`}
         </p>
       )}
       {groups.length ? (
@@ -236,7 +262,7 @@ export function Breakdown({
                 viewBox={`0 0 ${barViewWidth} ${barViewHeight}`}
                 className="category-bars-svg"
                 role="group"
-                aria-label="Gráfico de barras por categoria"
+                aria-label={isIncome ? "Gráfico de barras de entradas por categoria" : "Gráfico de barras por categoria"}
               >
                 <line
                   x1={barPadX}
@@ -263,7 +289,7 @@ export function Breakdown({
                   const amountText = formatBarAmount(slice.amount, slices.length);
                   const ariaLabel = slice.isOther
                     ? `${otherExpanded ? "Recolher" : "Expandir"} Outras (${otherEntries.length} ${otherEntries.length === 1 ? "categoria" : "categorias"}), ${money(slice.amount)}`
-                    : `${opensHistory ? `Ver gastos de ${slice.label} no histórico` : `Filtrar por ${slice.label}`}, ${money(slice.amount)}`;
+                    : `${opensHistory ? `Ver ${nounPlural} de ${slice.label} no histórico` : `Filtrar por ${slice.label}`}, ${money(slice.amount)}`;
                   const handleActivate = () => {
                     if (slice.isOther) setShowOther((current) => !current);
                     else onSelect(slice.key);
@@ -324,7 +350,7 @@ export function Breakdown({
             </div>
           )}
 
-          <ul className="legend" aria-label="Participação por categoria">
+          <ul className="legend" aria-label={isIncome ? "Participação de entradas por categoria" : "Participação por categoria"}>
             {topSlices.map((slice) => renderLegendRow(slice.key, slice.amount))}
             {otherSlice && (
               <li className="legend-other-group">
@@ -376,7 +402,7 @@ export function Breakdown({
       ) : (
         <div className="dashboard-empty">
           <span className="dashboard-mark" aria-hidden="true"><Icon name="chart" /></span>
-          <p>{ready ? "Sem gastos neste período." : "Aguardando histórico."}</p>
+          <p>{ready ? (isIncome ? "Sem entradas neste período." : "Sem gastos neste período.") : "Aguardando histórico."}</p>
         </div>
       )}
     </section>

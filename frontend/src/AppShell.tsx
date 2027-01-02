@@ -23,6 +23,7 @@ export function AppShell({
   screen,
   onNavigate,
   onNew,
+  onNewManual,
   onInstall,
   online,
   busy,
@@ -32,6 +33,7 @@ export function AppShell({
   screen: Screen;
   onNavigate: (screen: Screen) => void;
   onNew: () => void;
+  onNewManual: () => void;
   onInstall?: () => void;
   online: boolean;
   busy: boolean;
@@ -81,31 +83,95 @@ export function AppShell({
             </button>
           ))}
         </div>
-        <button
-          type="button"
-          className="shell-new shell-new-mobile"
-          aria-label="Novo gasto"
-          aria-haspopup="dialog"
-          data-capture-mode={voiceDisabled ? "manual" : "voice"}
-          disabled={!online || busy}
-          onClick={onNew}
-        >
-          <Icon name={voiceDisabled ? "keyboard" : "mic"} size={24} />
-        </button>
-        <button
-          type="button"
-          className="shell-new shell-new-desktop"
-          aria-label="Novo gasto"
-          aria-haspopup="dialog"
-          data-capture-mode={voiceDisabled ? "manual" : "voice"}
-          disabled={!online || busy}
-          onClick={onNew}
-        >
-          <span className="shell-new-icon">
-            <Icon name={voiceDisabled ? "keyboard" : "mic"} size={20} />
-          </span>
-          <span>Novo gasto</span>
-        </button>
+        <div className="shell-actions-mobile">
+          {voiceDisabled ? (
+            <button
+              type="button"
+              className="shell-new shell-new-mobile shell-new-solo"
+              aria-label="Novo lançamento"
+              aria-haspopup="dialog"
+              data-capture-mode="manual"
+              disabled={!online || busy}
+              onClick={onNewManual}
+            >
+              <Icon name="plus" size={24} />
+            </button>
+          ) : (
+            <>
+              <button
+                type="button"
+                className="shell-new-manual shell-new-manual-mobile"
+                aria-label="Novo lançamento manual"
+                aria-haspopup="dialog"
+                data-capture-mode="manual"
+                disabled={!online || busy}
+                onClick={onNewManual}
+              >
+                <Icon name="plus" size={22} />
+              </button>
+              <button
+                type="button"
+                className="shell-new shell-new-mobile"
+                aria-label="Novo lançamento por voz"
+                aria-haspopup="dialog"
+                data-capture-mode="voice"
+                disabled={!online || busy}
+                onClick={onNew}
+              >
+                <Icon name="mic" size={22} />
+              </button>
+            </>
+          )}
+        </div>
+        <div className="shell-actions-desktop">
+          {voiceDisabled ? (
+            <button
+              type="button"
+              className="shell-new shell-new-desktop"
+              aria-label="Novo lançamento"
+              aria-haspopup="dialog"
+              data-capture-mode="manual"
+              disabled={!online || busy}
+              onClick={onNewManual}
+            >
+              <span className="shell-new-icon">
+                <Icon name="plus" size={20} />
+              </span>
+              <span>Novo lançamento</span>
+            </button>
+          ) : (
+            <>
+              <button
+                type="button"
+                className="shell-new shell-new-desktop"
+                aria-label="Novo lançamento por voz"
+                aria-haspopup="dialog"
+                data-capture-mode="voice"
+                disabled={!online || busy}
+                onClick={onNew}
+              >
+                <span className="shell-new-icon">
+                  <Icon name="mic" size={20} />
+                </span>
+                <span>Novo por voz</span>
+              </button>
+              <button
+                type="button"
+                className="shell-new-manual shell-new-desktop"
+                aria-label="Novo lançamento manual"
+                aria-haspopup="dialog"
+                data-capture-mode="manual"
+                disabled={!online || busy}
+                onClick={onNewManual}
+              >
+                <span className="shell-new-icon">
+                  <Icon name="plus" size={20} />
+                </span>
+                <span>Novo manual</span>
+              </button>
+            </>
+          )}
+        </div>
         {onInstall && (
           <button
             type="button"
