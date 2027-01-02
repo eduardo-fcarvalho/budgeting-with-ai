@@ -609,7 +609,7 @@ export function ExpenseEditor({
             <div
               className="editor-kind-toggle"
               role="group"
-              aria-label="Tipo de lançamento"
+              aria-labelledby="editor-kind-label"
             >
               <button
                 type="button"

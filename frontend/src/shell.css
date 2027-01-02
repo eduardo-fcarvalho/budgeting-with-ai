@@ -26,6 +26,8 @@
   position: fixed;
   z-index: 4;
   inset: max(0.75rem, env(safe-area-inset-top)) auto auto max(0.75rem, env(safe-area-inset-left));
+  display: inline-flex;
+  align-items: center;
   min-height: 44px;
   padding: 0.65rem 1rem;
   border: 1px solid var(--line);
@@ -34,7 +36,8 @@
   color: var(--cobalt-text);
   font-size: 0.8125rem;
   font-weight: 600;
-  transform: translateY(calc(-100% - max(1rem, env(safe-area-inset-top))));
+  text-decoration: none;
+  transform: translateY(calc(-100% - max(1rem, env(safe-area-inset-top)) - 0.5rem));
 }
 
 .shell-skip:focus { transform: none; }

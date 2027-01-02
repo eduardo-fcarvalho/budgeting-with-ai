@@ -166,11 +166,11 @@
 }
 
 .summary > strong[data-balance="positive"] {
-  color: #1ec99b;
+  color: var(--hero-positive);
 }
 
 .summary > strong[data-balance="negative"] {
-  color: #ff9da7;
+  color: var(--hero-negative);
 }
 
 .summary-flow {
@@ -206,7 +206,7 @@
 }
 
 .summary-flow-item[data-kind="income"] .summary-flow-value {
-  color: #1ec99b;
+  color: var(--hero-positive);
 }
 
 .summary > .amount-skeleton {
@@ -247,7 +247,7 @@
 }
 
 .previous-total[data-trend="positive"] {
-  color: #1ec99b;
+  color: var(--hero-positive);
   font-weight: 600;
 }
 

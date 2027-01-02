@@ -48,7 +48,7 @@ class Voice {
     static final class AttemptFailed extends ResponseStatusException {
         private final Integer microUsd;
         AttemptFailed(Integer microUsd) {
-            super(HttpStatus.BAD_GATEWAY, "Digite o gasto ou tente mais tarde.");
+            super(HttpStatus.BAD_GATEWAY, "Digite o lançamento ou tente mais tarde.");
             this.microUsd = microUsd;
         }
         Integer microUsd() { return microUsd; }
@@ -248,7 +248,7 @@ class Voice {
         int maximum = direct ? DIRECT_RESERVATION : TRANSCRIPTION_RESERVATION;
         var month = budget.reserve(maximum);
         var resource = new ByteArrayResource(wav) {
-            @Override public String getFilename() { return "gasto.wav"; }
+            @Override public String getFilename() { return "lancamento.wav"; }
         };
         String dayOfWeek = date.getDayOfWeek().getDisplayName(TextStyle.FULL, Locale.forLanguageTag("pt-BR"));
         LocalDate yesterday = date.minusDays(1);

@@ -3609,7 +3609,7 @@ test("entradas, saldo, atalho manual, rascunho de voz, gráficos e evidências v
   await expect(manualEditor.getByRole("button", { name: "Gravar lançamento" })).toHaveCount(0);
 
   // Alternar para Entrada: sem forma de pagamento obrigatória, sem campo de parcelas
-  await manualEditor.getByRole("group", { name: "Tipo de lançamento" }).getByRole("button", { name: "Entrada" }).click();
+  await manualEditor.getByRole("group", { name: "Tipo" }).getByRole("button", { name: "Entrada" }).click();
   const incomeEditor = page.getByRole("dialog", { name: "Nova entrada" });
   await expect(incomeEditor.getByText("Forma de recebimento (opcional)")).toBeVisible();
   await expect(incomeEditor.getByLabel("Parcelas")).toHaveCount(0);
@@ -3655,7 +3655,7 @@ test("entradas, saldo, atalho manual, rascunho de voz, gráficos e evidências v
   await expect(voiceDialog.getByRole("button", { name: "Parar e interpretar" })).toBeVisible();
   await voiceDialog.getByRole("button", { name: "Parar e interpretar" }).click();
   const reviewDialog = page.getByRole("dialog", { name: "Revisar rascunho" });
-  await expect(reviewDialog.getByRole("group", { name: "Tipo de lançamento" }).getByRole("button", { name: "Entrada" })).toHaveAttribute("aria-pressed", "true");
+  await expect(reviewDialog.getByRole("group", { name: "Tipo" }).getByRole("button", { name: "Entrada" })).toHaveAttribute("aria-pressed", "true");
   await expect(reviewDialog.getByLabel("Parcelas")).toHaveCount(0);
   await reviewDialog.getByRole("button", { name: "Confirmar entrada" }).click();
   await expect(reviewDialog).toHaveCount(0);
