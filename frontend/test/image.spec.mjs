@@ -19,7 +19,7 @@ async function createCategory(page, category) {
 }
 
 async function confirmExpense(page, description, category) {
-  await page.getByRole("button", { name: "Novo lançamento" }).click();
+  await page.getByRole("button", { name: "Novo lançamento", exact: true }).click();
   const editor = page.getByRole("dialog", { name: "Novo gasto" });
   await expect(editor.getByLabel("Valor (R$)", { exact: true })).toBeFocused();
   await editor.getByLabel("Valor (R$)", { exact: true }).fill("23,45");
@@ -60,7 +60,8 @@ test("imagem do piloto persiste gastos e separa as contas no mesmo navegador", a
   await context.setOffline(true);
   await page.reload();
   await expect(saved).toBeVisible();
-  await expect(page.getByRole("button", { name: "Novo lançamento" })).toBeDisabled();
+  await expect(page.getByRole("button", { name: "Novo lançamento manual" })).toBeDisabled();
+  await expect(page.getByRole("button", { name: "Novo lançamento por voz" })).toBeDisabled();
   await page.getByRole("button", { name: "Ajustes" }).click();
   await page.getByRole("button", { name: "Sair", exact: true }).click();
   await page.getByRole("button", { name: "Sim, sair" }).click();
