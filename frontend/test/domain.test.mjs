@@ -365,6 +365,13 @@ test("catálogo de ícones de categoria tem 30 IDs, rótulos pt-BR e fallback de
   assert.equal(fallbackCategoryIcon("Saúde"), "heart");
   assert.equal(fallbackCategoryIcon("Educação"), "graduation");
   assert.equal(fallbackCategoryIcon("Decoração"), "home");
+  assert.equal(fallbackCategoryIcon("Salário"), "briefcase");
+  assert.equal(fallbackCategoryIcon("Pagamento"), "briefcase");
+  assert.equal(fallbackCategoryIcon("Pró-labore"), "briefcase");
+  assert.equal(fallbackCategoryIcon("Reembolso"), "bank");
+  assert.equal(fallbackCategoryIcon("Dividendos"), "bank");
+  assert.equal(fallbackCategoryIcon("Mesada"), "gift");
+  assert.equal(fallbackCategoryIcon("Prêmio"), "gift");
   assert.equal(fallbackCategoryIcon("Categoria Misteriosa"), "tag");
   assert.equal(fallbackCategoryIcon("   "), "tag");
 

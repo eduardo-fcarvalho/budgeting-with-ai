@@ -170,12 +170,12 @@ const fallbackRules: readonly (readonly [CategoryIconId, readonly string[]])[] =
   ["gamepad", ["jogo", "game", "console", "steam", "playstation", "xbox", "nintendo", "hobby"]],
   ["music", ["musica", "spotify", "show", "instrumento", "audio", "disco"]],
   ["film", ["lazer", "cinema", "streaming", "netflix", "teatro", "evento", "entretenimento", "diversao"]],
-  ["gift", ["presente", "aniversario", "doacao", "festa", "casamento"]],
+  ["gift", ["presente", "aniversario", "doacao", "festa", "casamento", "mesada", "premio"]],
   ["wrench", ["manutencao", "conserto", "oficina", "reforma", "ferramenta", "servico"]],
   ["phone", ["celular", "telefone", "recarga", "chip"]],
   ["laptop", ["tecnologia", "informatica", "eletronico", "software", "assinatura", "nuvem", "computador"]],
-  ["briefcase", ["trabalho", "escritorio", "profissional", "negocio", "empresa"]],
-  ["bank", ["financa", "imposto", "taxa", "banco", "investimento", "seguro", "tarifa", "juros", "cartao"]],
+  ["briefcase", ["trabalho", "escritorio", "profissional", "negocio", "empresa", "salario", "freela", "freelance", "renda", "pagamento", "pro labore", "pro-labore", "bonus", "comissao"]],
+  ["bank", ["financa", "imposto", "taxa", "banco", "investimento", "seguro", "tarifa", "juros", "cartao", "reembolso", "estorno", "dividendo", "rendimento", "transferencia"]],
   ["bag", ["compra", "loja", "shopping", "acessorio", "beleza", "cosmetico", "perfume"]],
   ["receipt", ["conta", "boleto", "despesa", "fatura", "outro"]],
 ];
@@ -202,6 +202,15 @@ export function categoryIconLabel(id: string): string {
   return labels[normalized];
 }
 
+function matchesKeyword(normalized: string, keyword: string): boolean {
+  let index = normalized.indexOf(keyword);
+  while (index >= 0) {
+    if (index === 0 || !/[a-z0-9]/.test(normalized[index - 1])) return true;
+    index = normalized.indexOf(keyword, index + 1);
+  }
+  return false;
+}
+
 export function fallbackCategoryIcon(
   categoryName: string | null | undefined,
 ): CategoryIconId {
@@ -209,7 +218,7 @@ export function fallbackCategoryIcon(
   const normalized = normalizeText(categoryName);
   for (const [icon, keywords] of fallbackRules) {
     for (const keyword of keywords) {
-      if (normalized.includes(keyword)) return icon;
+      if (matchesKeyword(normalized, keyword)) return icon;
     }
   }
   return "tag";
